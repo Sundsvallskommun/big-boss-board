@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import csv
 import io
-import re
 from datetime import date
 
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Dialogue, KpiArea, Measurement, Organisation
+from app.report_import import report_order
 from app.services.ekonomi import bedom_ekonomi, korrigering_for
 from app.schemas import EkonomiEnhet, EkonomiImport, EkonomiSeriePunkt, ExportFil, MeasurementOut
 
@@ -177,29 +178,34 @@ def csv_to_payload(text: str, kalla: str = "Ekonomisk uppföljning (Qlik-export,
     return {"kpi": "ekonomi", "period": period, "kalla": kalla, "enheter": list(enheter.values())}
 
 
-def valj_ekonomifiler(filer: list[ExportFil]) -> list[str]:
-    """Senaste ordinarie uttag dag 1–9 månaden efter perioden, annars senaste tillgängliga.
+def _prioritet(namn: str, period: str) -> tuple[bool, str, str]:
+    """Ordinarie uttag dag 1–9 efter periodens slut vinner även över senare filer."""
+    datum, namn = report_order(namn)
+    uttag = date.fromisoformat(datum) if datum else None
+    stangning = date.fromisoformat(period)
+    ordinarie = bool(
+        uttag and 1 <= uttag.day <= 9
+        and uttag.year * 12 + uttag.month == stangning.year * 12 + stangning.month + 1
+    )
+    return ordinarie, uttag.isoformat() if uttag else "", namn
 
-    Filnamnet används bara för uttagsdatum. Perioden läses alltid ur filinnehållet.
-    API och CLI använder samma urval via /ekonomi-filer.
-    """
-    valda: dict[str, tuple[tuple[bool, str, str], str]] = {}
-    for fil in filer:
-        payload = csv_to_payload(fil.text)
-        period = payload["period"]
-        if not period:
-            raise ValueError(f"{fil.namn}: ingen rapportperiod på förvaltningsnivå.")
-        datum = re.findall(r"\d{4}-\d{2}-\d{2}", fil.namn)
-        uttag = date.fromisoformat(datum[-1]) if datum else None
-        stangning = date.fromisoformat(period)
-        ordinarie = bool(
-            uttag and 1 <= uttag.day <= 9
-            and uttag.year * 12 + uttag.month == stangning.year * 12 + stangning.month + 1
-        )
-        prioritet = (ordinarie, uttag.isoformat() if uttag else "", fil.namn)
-        if period not in valda or prioritet > valda[period][0]:
-            valda[period] = (prioritet, fil.text)
-    return [valda[p][1] for p in sorted(valda)]
+
+class EkonomiUrval(BaseModel):
+    # Ett normaliserat uttag per rapportperiod oavsett hur många dagsfiler som lästs.
+    perioder: dict[str, tuple[str, EkonomiImport]] = {}
+
+    def lagg_till(self, filer: list[ExportFil]) -> None:
+        for fil in filer:
+            rapport = EkonomiImport.model_validate(csv_to_payload(fil.text))
+            period = rapport.period
+            tidigare = self.perioder.get(period)
+            prioritet = _prioritet(fil.namn, period)
+            if not tidigare or prioritet > _prioritet(tidigare[0], period):
+                self.perioder[period] = (fil.namn, rapport)
+
+    def sammanstall(self) -> EkonomiImport:
+        perioder = [rapport.model_dump() for _, rapport in self.perioder.values()]
+        return EkonomiImport.model_validate(_sammanstall_serie(perioder))
 
 
 def csvs_to_serie_payload(
@@ -212,7 +218,10 @@ def csvs_to_serie_payload(
     utöver det får varje enhet en `serie` av nettokostnad (RR.005) över alla perioder,
     kronologiskt. Grafen ritar serien; saknas fler perioder faller den tillbaka på headline.
     """
-    per_period = [csv_to_payload(t, kalla) for t in period_texts]
+    return _sammanstall_serie([csv_to_payload(t, kalla) for t in period_texts], kalla)
+
+
+def _sammanstall_serie(per_period: list[dict], kalla: str = "") -> dict:
     per_period = [p for p in per_period if p.get("period") and p.get("enheter")]
     if not per_period:
         return {"kpi": "ekonomi", "period": "", "kalla": kalla, "enheter": []}
@@ -359,6 +368,7 @@ def _measurement_fields(
 
 async def import_ekonomi(
     session: AsyncSession, payload: EkonomiImport, *, bevara_historik: bool = False,
+    commit: bool = True,
 ) -> dict:
     """Upserta ekonomi per förvaltning (matchar Organisation på masterdata-kod)."""
     ekonomi_area = (
@@ -438,7 +448,8 @@ async def import_ekonomi(
         )
         print(f"[ekonomi] {enhet.namn} ({enhet.kod}): [{atgard}]")
 
-    await session.commit()
+    if commit:
+        await session.commit()
     print(
         f"[ekonomi] klart: {skapade} skapade, {uppdaterade} uppdaterade, "
         f"{hoppade_over} hoppade över."

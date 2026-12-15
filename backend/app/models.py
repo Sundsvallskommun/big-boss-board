@@ -197,6 +197,20 @@ class Measurement(Base):
     kpi_area: Mapped[KpiArea] = relationship()
 
 
+class SmbImport(Base):
+    """Ett återupptagbart urval per rapporttyp. Inga SMB-sökvägar eller råfiler."""
+
+    __tablename__ = "smb_import"
+
+    typ: Mapped[str] = mapped_column(String(20), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32))
+    antal: Mapped[int] = mapped_column(Integer)
+    fingeravtryck: Mapped[str] = mapped_column(String(64))
+    sista_namn: Mapped[str] = mapped_column(String(255))
+    klar: Mapped[bool] = mapped_column(Boolean)
+    urval: Mapped[dict[str, JsonValue]] = mapped_column(JSONB, deferred=True)
+
+
 class SjukUnderlag(Base):
     """Bevarad fil som inte får påverka R12. Samma innehåll sparas bara en gång per namn."""
 

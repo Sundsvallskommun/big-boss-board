@@ -13,6 +13,7 @@ from unicodedata import normalize
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, model_validator
 
 from app.models import Status, TrendDir
+from app.report_import import MAX_DIRECTORY_ENTRIES
 from app.services.ekonomi import bedom_ekonomi
 
 
@@ -454,6 +455,15 @@ class ExportFiler(BaseModel):
         if len({normalize("NFC", f.namn) for f in self.filer}) != len(self.filer):
             raise ValueError("Varje filnamn får bara förekomma en gång i ett filpaket.")
         return self
+
+
+class SmbOmgang(ExportFiler):
+    """En del av det sorterade filurvalet. Start 0 räknar om från första filen."""
+
+    revision: str | None = Field(pattern=r"^[a-f0-9]{32}$")
+    start: int = Field(ge=0, lt=MAX_DIRECTORY_ENTRIES)
+    fingeravtryck: str = Field(pattern=r"^[a-f0-9]{64}$")
+    sista: bool = Field(strict=True)
 
 
 class EkonomiCsvSerie(BaseModel):
