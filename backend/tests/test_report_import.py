@@ -24,7 +24,13 @@ from app.report_import import (
     FileVersion, ImportFailure, Limits, ReportFile, decode_report, local_main,
     read_local_reports, send_reports,
 )
-from app.smb_import import SMBSource, main, read_smb_reports
+from app.smb_import import SMBSource, list_reports, main, read_batches, smb_session
+
+
+def read_smb_reports(source, limits, *, kind):
+    with smb_session(source):
+        files = list_reports(source, limits, kind)
+        return [r for batch in read_batches(source, files, limits) for r in batch]
 
 
 def report_file(directory: Path, name: str = "RR_2026-05-09.csv", text: str = "Period,Enhet\n2026-04-30,23"):
@@ -99,7 +105,19 @@ class HTTPBoundary(urllib.request.HTTPHandler):
         headers = Message()
         if self.status == 302:
             headers["Location"] = "http://other.example/collect"
-        response = urllib.response.addinfourl(io.BytesIO(self.body), headers, request.full_url, self.status)
+        body = self.body
+        if "/smb/" in request.full_url and self.status == 200:
+            if request.data is None:
+                body = b'{"revision": null, "antal": 0, "fingeravtryck": "", "klar": false}'
+            else:
+                batch = json.loads(request.data)
+                body = json.dumps({
+                    "revision": f"{len(self.requests):032x}",
+                    "antal": batch["start"] + len(batch["filer"]),
+                    "fingeravtryck": batch["fingeravtryck"], "klar": batch["sista"],
+                    "resultat": json.loads(self.body) if batch["sista"] else None,
+                }).encode()
+        response = urllib.response.addinfourl(io.BytesIO(body), headers, request.full_url, self.status)
         response.msg = "Test response"
         return response
 
@@ -225,8 +243,8 @@ def test_directory_size_limit_preserves_complete_imports(
         assert "Ingen import har skickats" in message
     else:
         run_import()
-        assert len(http_boundary.requests) == 1
-        assert json.loads(http_boundary.requests[0].data)["filer"] == [
+        assert len(http_boundary.requests) == (2 if transport == "smb" else 1)
+        assert json.loads(http_boundary.requests[-1].data)["filer"] == [
             {"namn": report_entry.name, "text": report_path.read_text(encoding="utf-8")},
         ]
 
@@ -245,6 +263,8 @@ def test_smb_read_failure_discards_batch_and_redacts_detail(smb_directory, monke
 
 def test_smb_dry_run_never_calls_api(smb_directory, monkeypatch, http_boundary, capsys):
     report_file(smb_directory, "kpidata_RR_förvaltning_2026-09-07.csv")
+    report_file(smb_directory, "kpidata_RR_förvaltning_2026-09-08.csv")
+    monkeypatch.setenv("IMPORT_MAX_FILES", "1")
     monkeypatch.setenv("SMB_DIRECTORY", r"\\saas066\Kommun")
     monkeypatch.setenv("SMB_USERNAME", "test")
     monkeypatch.setenv("SMB_PASSWORD", "secret")
@@ -253,6 +273,7 @@ def test_smb_dry_run_never_calls_api(smb_directory, monkeypatch, http_boundary, 
     main()
     assert not http_boundary.requests
     output = capsys.readouterr().out
+    assert output.count('"status": "hämtad"') == 2
     assert '"api_anropat": false' in output
     assert "secret" not in output
 
@@ -289,8 +310,11 @@ def test_job_imports_once_and_flags_skipped_or_unmapped_data(
         if counts.get("filer_for_kontroll"):
             expected = "importerad_med_varningar" if counts["filer_importerade"] else "underlag_sparat_for_kontroll"
         assert f'"status": "{expected}"' in output
-    assert len(http_boundary.requests) == 1
-    assert json.loads(http_boundary.requests[0].data)["filer"][0]["namn"] == (
+    assert [r.get_method() for r in http_boundary.requests] == ["GET", "POST"]
+    for request in http_boundary.requests:
+        assert request.full_url == "http://api.example/api/import/smb/sjukfranvaro"
+        assert request.get_header("Authorization") == "Bearer test-token"
+    assert json.loads(http_boundary.requests[-1].data)["filer"][0]["namn"] == (
         "kpidata_Personal_förvaltning_2026-09-14.csv"
     )
 

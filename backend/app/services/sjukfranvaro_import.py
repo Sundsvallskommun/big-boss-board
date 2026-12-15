@@ -20,18 +20,18 @@ Kolumner: K20 = Totalt %, K12 = Kvinnor andel i %, K13 = Män andel i %, K9 = an
 from __future__ import annotations
 
 import csv
-import io
-import re
 from datetime import date
 from hashlib import sha256
 from math import isfinite
 from unicodedata import normalize
 
+from pydantic import BaseModel
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Dialogue, KpiArea, Measurement, Organisation, Status, TrendDir, SjukUnderlag
+from app.report_import import report_order
 from app.schemas import (
     SjukData, SjukEnhet, SjukImport, ExportFil, SjukKontrollOut, SjukUnderlagOut,
 )
@@ -103,7 +103,7 @@ def csv_to_payload(text: str, kalla: str = "Personaluppföljning (Qlik-export, C
     """
     if not _har_personalmatt(text):
         raise SjukExportMetodError("Gammal eller okänd personalexport. Använd ett R12-uttag med personalmått (SK.P.AM.).")
-    return {**_csv_data(text), "kpi": "sjukfranvaro", "kalla": kalla, "matmetod": MATMETOD}
+    return {**_sammanstall(_las_varden(text)), "kpi": "sjukfranvaro", "kalla": kalla, "matmetod": MATMETOD}
 
 
 def _har_personalmatt(text: str) -> bool:
@@ -111,22 +111,25 @@ def _har_personalmatt(text: str) -> bool:
     return any((row.get("Mått") or "").strip().startswith("SK.P.AM.") for row in las_rader(text))
 
 
-def _csv_data(text: str) -> dict:
+# Endast de mått som används i kortet. En saknad kolumn och ett angivet tomt
+# värde har olika betydelse när ett senare dagsuttag kompletterar ett tidigare.
+SjukVarden = dict[str, dict[str, dict[str, dict[str, float | None]]]]
+
+
+def _las_varden(text: str) -> SjukVarden:
     """Gemensam parsning för R12 och separat, ej metodbestämt underlag."""
     reader = las_rader(text)
     if not {"Period", "Enhet", "Mått", "Kolumn", "Mätvärde"}.issubset(reader.fieldnames or []):
         raise ValueError("CSV saknar förväntade kolumner (Period, Enhet, Mått, Kolumn, Mätvärde).")
 
     # kod -> period -> mått -> {kolumn: värde}
-    raw: dict[str, dict[str, dict[str, dict[str, float | None]]]] = {}
-    alla_perioder: set[str] = set()
+    raw: SjukVarden = {}
     for row in reader:
         kod = (row.get("Enhet") or "").strip()
         if not kod or kod == "13":
             continue
         period = (row.get("Period") or "").strip()
         date.fromisoformat(period)
-        alla_perioder.add(period)
         matt = (row.get("Mått") or "").strip()
         kol = (row.get("Kolumn") or "").strip()
         ravarde = (row.get("Mätvärde") or "").strip()
@@ -142,8 +145,14 @@ def _csv_data(text: str) -> dict:
         if varde is not None and matt == ANSTALLDA and kol == "K9":
             if varde < 0 or not varde.is_integer():
                 raise ValueError("Antal anställda måste vara ett icke-negativt heltal.")
-        raw.setdefault(kod, {}).setdefault(period, {}).setdefault(matt, {})[kol] = varde
+        if matt in (TOTAL, LANGTID, *ALDER) or (matt == ANSTALLDA and kol == "K9"):
+            kolumner = raw.setdefault(kod, {}).setdefault(period, {}).setdefault(matt, {})
+            if kol in {"K20", "K12", "K13", "K9"}:
+                kolumner[kol] = varde
+    return raw
 
+
+def _sammanstall(raw: SjukVarden) -> dict:
     enheter = []
     for kod, perioder in raw.items():
         # Personalantal kan finnas för en nyare månad än sjukfrånvaron. Det får
@@ -187,88 +196,97 @@ def _csv_data(text: str) -> dict:
     if not enheter:
         raise ValueError("Personalexporten saknar sjukfrånvaromått (SK.P.SJ.001–005).")
     return {
-        "period": max(alla_perioder) if alla_perioder else "",
+        "period": max(p for perioder in raw.values() for p in perioder),
         "enheter": enheter,
     }
 
 
-def filer_to_payload(filer: list[ExportFil]) -> dict:
-    """Senaste filuttag vinner per mätpunkt; flermånadsfiler får behålla hela historiken."""
-    def uttagsordning(fil: ExportFil) -> tuple[str, str]:
-        datum = re.findall(r"\d{4}-\d{2}-\d{2}", fil.namn)
-        return (datum[-1] if datum else "", fil.namn)
+async def _arkivera(
+    session: AsyncSession, fil: ExportFil, data: SjukData | None,
+) -> tuple[int, bool]:
+    """Spara originalet en gång. Det blir synligt först när hela urvalet publiceras."""
+    namn = normalize("NFC", fil.namn)
+    digest = sha256(fil.text.encode("utf-8")).hexdigest()
+    statement = insert(SjukUnderlag).values(
+        filnamn=namn, sha256=digest, innehall=fil.text, aktuell=False,
+        status="matmetod_okand" if data else "ogiltigt_underlag",
+        enheter=[e.model_dump(mode="json") for e in data.enheter] if data else [],
+    ).on_conflict_do_nothing(index_elements=["filnamn", "sha256"]).returning(SjukUnderlag.id)
+    nytt_id = await session.scalar(statement)
+    if nytt_id is not None:
+        return nytt_id, True
+    befintligt = await session.execute(select(SjukUnderlag.id).filter_by(filnamn=namn, sha256=digest))
+    return befintligt.scalar_one(), False
 
-    rader: dict[tuple[str, str, str, str], dict[str, str]] = {}
-    for fil in sorted(filer, key=uttagsordning):
-        SjukImport.model_validate(csv_to_payload(fil.text))
-        for rad in las_rader(fil.text):
-            key = tuple(rad.get(k, "") for k in ("Period", "Enhet", "Mått", "Kolumn"))
-            rader[key] = rad
-    body = io.StringIO()
-    writer = csv.DictWriter(body, fieldnames=["Period", "Enhet", "Mått", "Kolumn", "Mätvärde"], extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(rader.values())
-    return csv_to_payload(body.getvalue())
+
+class SjukUrval(BaseModel):
+    varden: SjukVarden = {}
+    # Gäller bara pågående omgångar. None avaktiverar tidigare varning för rättad fil.
+    kontroll: dict[str, int | None] = {}
+    sparade: int = 0
+
+    def komplettera(self, nya: SjukVarden) -> None:
+        for kod, perioder in nya.items():
+            for period, matt in perioder.items():
+                rad = self.varden.setdefault(kod, {}).setdefault(period, {})
+                for nyckel, kolumner in matt.items():
+                    rad.setdefault(nyckel, {}).update(kolumner)
+
+    def sammanstall(self) -> SjukImport:
+        return SjukImport(
+            **_sammanstall(self.varden), matmetod=MATMETOD,
+            kalla="Personaluppföljning (Qlik-export, CSV)",
+        )
+
+    async def lagg_till(self, session: AsyncSession, filer: list[ExportFil]) -> None:
+        for fil in sorted(filer, key=lambda f: report_order(f.namn)):
+            namn = normalize("NFC", fil.namn)
+            try:
+                nya = _las_varden(fil.text)
+                data = SjukData.model_validate(_sammanstall(nya))
+                if _har_personalmatt(fil.text):
+                    self.komplettera(nya)
+                    self.kontroll[namn] = None
+                    continue
+            except (ValueError, csv.Error):
+                data = None
+            self.kontroll[namn], ny = await _arkivera(session, fil, data)
+            self.sparade += int(ny)
+
+    async def publicera(self, session: AsyncSession) -> dict:
+        # En ny kontrollfil ska inte skriva om redan publicerade R12-värden.
+        if None in self.kontroll.values():
+            result = await import_sjukfranvaro(session, self.sammanstall(), commit=False)
+        else:
+            result = {"skapade": 0, "uppdaterade": 0, "hoppade_over": 0, "enheter": []}
+        # Avgränsa SQL-parametrarna även när många omgångar slutförs tillsammans.
+        namn = list(self.kontroll)
+        antal = 0
+        for start in range(0, len(namn), 500):
+            grupp = namn[start:start + 500]
+            ids = [self.kontroll[n] for n in grupp if self.kontroll[n] is not None]
+            await session.execute(update(SjukUnderlag).where(
+                SjukUnderlag.filnamn.in_(grupp), SjukUnderlag.aktuell.is_(True),
+            ).values(aktuell=False))
+            if ids:
+                await session.execute(update(SjukUnderlag).where(
+                    SjukUnderlag.id.in_(ids),
+                ).values(aktuell=True))
+            antal += len(ids)
+        result.update(filer_importerade=len(namn) - antal, filer_for_kontroll=antal,
+                      underlag_sparade=self.sparade)
+        self.kontroll.clear()
+        self.sparade = 0
+        return result
 
 
 async def import_sjukfiler(session: AsyncSession, filer: list[ExportFil]) -> dict:
-    """Importera användbart R12 och bevara övriga filer, atomiskt i samma transaktion.
-
-    Endast förväntade datafel blir kontrollunderlag. Databasfel/programfel ska fortsatt
-    avbryta jobbet. Oförändrade original dedupliceras; rättade filer släcker varningen.
-    """
-    giltiga: list[ExportFil] = []
-    kontroll: list[tuple[ExportFil, str, SjukData | None]] = []
-    for fil in filer:
-        try:
-            data = SjukData.model_validate(_csv_data(fil.text))
-            if _har_personalmatt(fil.text):
-                giltiga.append(fil)
-            else:
-                kontroll.append((fil, "matmetod_okand", data))
-        except (ValueError, csv.Error):
-            kontroll.append((fil, "ogiltigt_underlag", None))
-
-    # Sammanvägningen valideras också innan arkiv eller mätvärden ändras.
-    payload = SjukImport.model_validate(filer_to_payload(giltiga)) if giltiga else None
-    sparade = 0
-    for fil in giltiga:
-        await session.execute(update(SjukUnderlag).where(
-            SjukUnderlag.filnamn == normalize("NFC", fil.namn),
-        ).values(aktuell=False))
-    for fil, status, data in kontroll:
-        namn = normalize("NFC", fil.namn)
-        digest = sha256(fil.text.encode("utf-8")).hexdigest()
-        await session.execute(update(SjukUnderlag).where(
-            SjukUnderlag.filnamn == namn, SjukUnderlag.sha256 != digest,
-        ).values(aktuell=False))
-        query = select(SjukUnderlag).where(
-            SjukUnderlag.filnamn == namn, SjukUnderlag.sha256 == digest,
-        )
-        stored = await session.scalar(query)
-        if stored is None:
-            try:
-                async with session.begin_nested():
-                    stored = SjukUnderlag(
-                        filnamn=namn, sha256=digest, innehall=fil.text, status=status,
-                        enheter=[e.model_dump(mode="json") for e in data.enheter] if data else [],
-                    )
-                    session.add(stored)
-                    await session.flush()
-                sparade += 1
-            except IntegrityError:
-                # Samma fil kan skickas samtidigt av manuell import och CronJob.
-                stored = await session.scalar(query)
-                if stored is None:
-                    raise
-        stored.aktuell = True
-    result = (
-        await import_sjukfranvaro(session, payload, commit=False) if payload else
-        {"skapade": 0, "uppdaterade": 0, "hoppade_over": 0, "enheter": []}
-    )
+    """Manuell flerfilsimport publiceras i en enda transaktion."""
+    urval = SjukUrval()
+    await urval.lagg_till(session, filer)
+    result = await urval.publicera(session)
     await session.commit()
-    return {**result, "filer_importerade": len(giltiga),
-            "filer_for_kontroll": len(kontroll), "underlag_sparade": sparade}
+    return result
 
 
 async def sjuk_kontroll(session: AsyncSession, kod: str | None) -> SjukKontrollOut:

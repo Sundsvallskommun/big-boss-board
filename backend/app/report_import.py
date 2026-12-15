@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -19,9 +20,18 @@ from http.client import HTTPException, HTTPMessage
 from pathlib import Path
 from typing import BinaryIO, Literal
 from urllib.parse import urlsplit
+from unicodedata import normalize
 
 ReportKind = Literal["ekonomi", "sjukfranvaro"]
 MAX_DIRECTORY_ENTRIES = 50_000
+MAX_REQUEST_BYTES = 16_000_000
+
+
+def report_order(name: str) -> tuple[str, str]:
+    """Filernas uttagsordning, oberoende av ordningen på filservern."""
+    name = normalize("NFC", name)
+    dates = re.findall(r"\d{4}-\d{2}-\d{2}", name)
+    return (dates[-1] if dates else "", name)
 
 
 class ImportFailure(Exception):
@@ -60,7 +70,9 @@ class FileVersion:
 
     def check_ready(self, limits: Limits, now: float) -> None:
         if not 0 < self.size <= limits.max_file_bytes:
-            raise ImportFailure("En rapport är tom eller större än tillåten filstorlek.")
+            raise ImportFailure(
+                f"Rapportens storlek är {self.size} byte. Tillåtet 1–{limits.max_file_bytes} byte."
+            )
         if now - self.modified_ns / 1_000_000_000 < limits.min_age_seconds:
             raise ImportFailure("En rapport är för ny. Vänta tills exporten är färdig och kör igen.")
 
@@ -70,10 +82,13 @@ class ReportFile:
     name: str
     text: str
 
+    def wire(self) -> dict[str, str]:
+        return {"namn": self.name, "text": self.text}
+
 
 def decode_report(name: str, content: bytes, before: FileVersion, after: FileVersion) -> ReportFile:
     if before != after or len(content) != before.size:
-        raise ImportFailure("En rapport ändrades under hämtningen. Ingen import har skickats.")
+        raise ImportFailure("En rapport ändrades under hämtningen. Läs om underlaget.")
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -93,8 +108,10 @@ def check_name(name: str) -> bool:
 
 
 def check_batch_size(count: int, total: int, limits: Limits) -> None:
-    if count > limits.max_files or total > limits.max_total_bytes:
-        raise ImportFailure("Rapportmappen överskrider fil- eller storleksgränsen. Avgränsa underlaget.")
+    if count > limits.max_files:
+        raise ImportFailure(f"För många rapporter ({count} filer, högst {limits.max_files}).")
+    if total > limits.max_total_bytes:
+        raise ImportFailure(f"För stora rapporter ({total} byte, högst {limits.max_total_bytes}).")
 
 
 def read_local_reports(directory: Path, limits: Limits) -> list[ReportFile]:
@@ -132,27 +149,34 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def import_endpoint(base_url: str, kind: ReportKind) -> str:
+def import_endpoint(base_url: str, kind: ReportKind, *, smb: bool = False) -> str:
     parsed = urlsplit(base_url)
     if (parsed.scheme not in {"http", "https"} or not parsed.hostname
             or parsed.username or parsed.password or parsed.query or parsed.fragment):
         raise ImportFailure("Ange API:ts bas-URL utan inloggningsuppgifter, query eller fragment.")
-    return base_url.rstrip("/") + f"/api/import/{kind}-filer"
+    suffix = f"smb/{kind}" if smb else f"{kind}-filer"
+    return base_url.rstrip("/") + "/api/import/" + suffix
 
 
 def send_reports(
     reports: list[ReportFile], *, kind: ReportKind, url: str, token: str,
 ) -> dict[str, int]:
-    if not token.strip() or "\n" in token or "\r" in token:
-        raise ImportFailure("Saknar giltig IMPORT_TOKEN.")
     payload = json.dumps(
-        {"filer": [{"namn": report.name, "text": report.text} for report in reports]},
+        {"filer": [report.wire() for report in reports]},
         ensure_ascii=False,
     ).encode("utf-8")
-    if len(payload) > 16_000_000:
-        raise ImportFailure("Den kodade API-förfrågan är för stor.")
+    return result_counts(request_json(import_endpoint(url, kind), token, payload))
+
+
+def request_json(endpoint: str, token: str, payload: bytes | None = None) -> dict[str, object]:
+    if not token.strip() or "\n" in token or "\r" in token:
+        raise ImportFailure("Saknar giltig IMPORT_TOKEN.")
+    if payload is not None and len(payload) > MAX_REQUEST_BYTES:
+        raise ImportFailure(
+            f"Kodad API-förfrågan är {len(payload)} byte, högst {MAX_REQUEST_BYTES} byte tillåts."
+        )
     request = urllib.request.Request(
-        import_endpoint(url, kind), data=payload, method="POST",
+        endpoint, data=payload, method="POST" if payload is not None else "GET",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
     )
     # Connect directly to the explicitly configured API; no ambient proxy or redirects.
@@ -163,6 +187,8 @@ def send_reports(
     except urllib.error.HTTPError as exc:
         code = exc.code
         exc.close()
+        if code == 409:
+            raise ImportFailure("Importläget ändrades av ett annat jobb. Starta om från aktuell position.") from None
         raise ImportFailure(f"Import-API svarade HTTP {code}. Kontrollera behörighet och underlag.") from None
     except (OSError, urllib.error.URLError, HTTPException, UnicodeError):
         raise ImportFailure(
@@ -177,6 +203,10 @@ def send_reports(
         raise ImportFailure("Import-API gav ett ogiltigt svar. Kontrollera utfallet före omkörning.") from None
     if not isinstance(result, dict):
         raise ImportFailure("Import-API gav ett ogiltigt resultat.")
+    return result
+
+
+def result_counts(result: dict[str, object]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for key in ("skapade", "uppdaterade", "hoppade_over"):
         value = result.get(key)

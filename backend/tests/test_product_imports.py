@@ -15,7 +15,7 @@ from app.routers.dialogues import get_dialogue
 from app.schemas import EkonomiImport, ExportFil, HmeImport, MeasurementOut, SjukImport, StatusrapportCreate
 from app.services.ekonomi_import import csv_to_payload, import_ekonomi
 from app.services.hme_import import import_hme, report_to_payload
-from app.services.sjukfranvaro_import import csv_to_payload as sjuk_payload, filer_to_payload, import_sjukfranvaro
+from app.services.sjukfranvaro_import import csv_to_payload as sjuk_payload, SjukUrval, import_sjukfranvaro
 from app.services.status_content import create_rapport, list_published
 from tests.test_ekonomi_import import export
 
@@ -112,12 +112,14 @@ async def test_r12_does_not_mix_persisted_tertiary_history(db):
     assert m.trend_dir is None
 
 
-def test_multiple_personnel_exports_preserve_multimonth_history():
+async def test_multiple_personnel_exports_preserve_multimonth_history(db):
     files = [
         ExportFil(namn="personal_2026-08-01.csv", text=personnel("2026-04-30", 5) + "\n2026-07-31,23,SK.P.SJ.001,K20,6"),
         ExportFil(namn="personal_2026-08-09.csv", text=personnel("2026-07-31", 7)),
     ]
-    series = filer_to_payload(files)["enheter"][0]["serie"]
+    urval = SjukUrval()
+    await urval.lagg_till(db, list(reversed(files)))
+    series = urval.sammanstall().model_dump()["enheter"][0]["serie"]
     assert [(p["period"], p["total"]) for p in series] == [("2026-04-30", 5), ("2026-07-31", 7)]
 
 

@@ -203,9 +203,10 @@ enligt följande bekräftade filnamnsmönster:
 Även ändelsen `.txt` stöds. Stora/små bokstäver och sammansatta/uppdelade
 Unicode-tecken matchas likvärdigt. Originalfilnamnet skickas oförändrat till API:t.
 Filer av andra typer, andra organisationsnivåer och tillfälliga filer ignoreras.
-Alla matchande filer skickas tillsammans inom storleksgränserna; datumdelen
-begränsar inte vilka uttag som hämtas. Period, KPI-mått, organisation (`Enhet` →
-`Organisation.kod`) och historik hanteras av befintligt import-API.
+Jobbet sorterar filerna efter uttagsdatum och namn och skickar dem i omgångar.
+Backend väger samman alla omgångar innan den publicerar mätvärden. Urvalet av
+ordinarie ekonomiuttag respektive senaste sjukfrånvarovärde per mätpunkt gäller
+över hela underlaget, även när filer kommer olika dagar.
 
 Personalexporter med kolumnerna `Period,Enhet,Mått,Kolumn,Mätvärde` kan innehålla
 flera månadsstängningar. Sjukfrånvaroimporten behåller hela serien och använder
@@ -213,21 +214,21 @@ R12-exportens personalmått för att skilja den från äldre exportformat. Filna
 uttagsdatum är inte mätperioden. Ekonomifiler måste innehålla nettokostnadsmåttet
 `SK.EK.RR.005`; en personalfil får inte bli ekonomidata.
 
-Första versionen skickar samma avgränsade underlag vid varje körning. Backendens
-upsert och urvalsregler gör omkörning säker även efter ett förlorat HTTP-svar.
-Ingen separat databas eller fil med "senast importerad" skapas. Vid växande arkiv
-behöver källmappen avgränsas; jobbet väljer inte godtyckligt de senaste N filerna.
-SMB-hämtning och lokal filimport tillåter upp till 50 000 katalogposter totalt,
-även sådana som inte matchar rapporttypen. Gränsen ägs av `app/report_import.py`
-(`MAX_DIRECTORY_ENTRIES`) och kräver en ny backend-image för att ändras.
-Katalogen läses löpande; SMB-hämtningen öppnar bara matchande rapportfiler.
-Gränserna för rapportantal och byte gäller separat och är oförändrade.
-Vid fler än 50 000 poster avbryts hela underlaget före API-anrop; loggen anger
-gränsen och att även orelaterade poster räknas. Driftjobbets tidsgräns på 600
-sekunder gäller fortfarande. Bekräfta mängden och körtiden på delningen vid provhämtning.
-En matchande fil över gränsen, ingen matchande rapport eller misslyckad hämtning stoppar hela underlaget
-före API-anrop. En ändrad fil upptäcks genom storlek, filidentitet och ändringstid
-före/efter läsning. SMB-handtaget tillåter inte samtidig skrivning/radering.
+Vid första körningen läser jobbet alla matchande filer. Nästa gång jämför det
+katalog, filnamn, storlek, ändringstid och filidentitet med den senast bekräftade
+delen av den sorterade listan. Om enbart nyare filer har tillkommit läser jobbet
+bara deras innehåll. Om en äldre fil ändras, tillkommer eller saknas räknas
+urvalet om från början. En borttagen fil raderar inte automatiskt historik
+eller kontrollunderlag. Använd `--full` för en kontrollerad omläsning om en
+rättning behållit all filmetadata eller om urvalet behöver byggas om.
+`--dry-run` läser alltid hela urvalet utan API-anrop och ändrar inget importläge.
+
+Gränsen på 50 000 katalogposter gäller fortfarande hela katalogen, inklusive
+orelaterade filer. Jobbet kontrollerar alla matchande filers metadata före
+första API-anropet. En för stor, för ny eller saknad rapport stoppar importen.
+SMB-handtaget tillåter inte samtidig skrivning eller radering. Efter läsning
+kontrolleras storlek, filidentitet och ändringstid på nytt. En omgång begränsas
+även av den JSON-kodade storleken på HTTP-anropet (16 000 000 byte).
 
 Minimiålder är ett extra skydd, inte bevis på färdig export. Exportägaren behöver
 bekräfta att rapporterna publiceras färdiga, helst genom atomiskt namnbyte från en
@@ -241,15 +242,15 @@ annan ändelse. En pausad skrivning kan annars se ut som en färdig fil.
 | `SMB_USERNAME`, `SMB_PASSWORD` | Befintligt tjänstekonto med läsrätt. Inga värden skrivs till logg. |
 | `IMPORT_API_URL` | Intern backendbas, i manifestet `http://big-boss-board-backend:3000`. |
 | `IMPORT_TOKEN` | Befintlig API-token, via nyckeln `import-token` i backendens Secret. |
-| `IMPORT_MAX_FILES` | 100; får inte överstiga API-kontraktets 100. |
+| `IMPORT_MAX_FILES` | 100 filer per omgång, högst 100. |
 | `IMPORT_MAX_FILE_BYTES` | 2 000 000 byte per fil. |
-| `IMPORT_MAX_TOTAL_BYTES` | 8 000 000 byte totalt; högst 15 000 000. |
+| `IMPORT_MAX_TOTAL_BYTES` | 8 000 000 byte per omgång, högst 15 000 000. |
 | `IMPORT_MIN_AGE_SECONDS` | 300 sekunder sedan senaste ändring. |
 
 Jobbet läser miljön direkt och laddar ingen `.env` eller backendens
 applikationsinställningar. Lokal manuell filimport är fortsatt möjlig genom
 `scripts/import_ekonomi_serie.py` och `scripts/import_sjukfranvaro.py` med
-standardbiblioteket; samma storleksgränser gäller, men ingen minimiålder.
+standardbiblioteket. Där gäller gränserna för ett enda anrop och ingen minimiålder.
 Den manuella CLI-vägen läser CSV/TXT-filerna i den uttryckligt angivna lokala
 mappen utan SMB-jobbets filnamnsmönster, så befintliga manuella rapportnamn fungerar.
 
@@ -260,7 +261,22 @@ säkerhetskraven automatiskt. Anslutningstid är 15 sekunder, HTTP-timeout 60
 sekunder och jobbets totala deadline 600 sekunder. Deadline i OpenShift begränsar
 även väntande SMB-läsningar; anslutningstimeout ensam är inte en total deadline.
 
-### Införande och provkörning
+### Uppdatera befintliga SMB-jobb
+
+1. Kontrollera databasbackup och välj en tid utanför pågående import.
+   Granska produktionsimagen i GitLab. Behåll befintliga jobbargument och gränser.
+2. Synka backend först i Argo CD och vänta tills utrullningen är klar. Alembic
+   skapar automatiskt tabellen `smb_import` i den konfigurerade databasen
+   (revision `f9a4b5c6d079`). Ingen manuell SQL eller seed behövs.
+3. Synka båda CronJobs och kontrollera att deras jobbmallar använder samma nya
+   backend-image. Ett tidigare skapat Job behåller den gamla mallen. Starta ett
+   nytt jobb från uppdaterad CronJob eller invänta schemat. Följ första körningens
+   tidsåtgång och minne. Stäm av perioder, kontrollfiler och antal förvaltningar.
+4. Vid återgång, pausa jobben och återställ backend och jobbmallar tillsammans.
+   Den nya tabellen kan ligga kvar. Gör en omläsning med `--full` när den nya
+   versionen återinförs om den äldre importen har körts under tiden.
+
+### Första införande och provkörning
 
 1. Följ appens ordinarie PR-flöde: feature-branch → `develop` → `main`.
    Tekton bygger från `develop` till manifestens `envs/test/bbb`; testets image-MR
@@ -329,20 +345,24 @@ Håll manuella körningar åtskilda från varandra och från schemalagda körnin
 
 ### Drift, fel och återställning
 
-Jobbet lämnar JSON-rader med hämtat filantal/datamängd, importerade räknare och
-säkra felmeddelanden. Rådata, filinnehåll, kontouppgifter och råa API-felsvar loggas
-inte. HTTP-omdirigeringar följs inte. Resultat med överhoppade enheter behöver
-bedömas mot befintlig organisationsmaster. Jobbet markerar även överhoppade enheter
-eller noll importerade mätvärden som fel, så att felkopplade underlag inte ger ett
-grönt jobb. Delvis importerade värden finns kvar och samma underlag kan köras om
-efter rättning. Exit 1 markerar fel; okänt API-utfall
-kan kräva kontroll innan samma underlag skickas igen.
+Jobbloggens JSON-rad `inventerad` visar filantal, byte, `redan_lasta` och
+gränser per omgång. `hämtad` visar en läst omgång. Kontrollera även slutresultatet
+och jobbets exitkod. `oforandrad` innebär att inga filer behövde läsas om.
+Rådata, kontouppgifter och råa API-felsvar loggas inte av jobbet.
+HTTP-omdirigeringar följs inte.
+
+Vid fel (exit 1) ligger föregående publicerade värden kvar om sista omgången
+inte godkändes. Kontrollera rapportformat och organisationskoppling vid HTTP 400.
+Överhoppade enheter eller helt tomt resultat stoppar publiceringen. Ett underlag
+med enbart kontrollfiler för sjukfrånvaro kan godkännas. Granska då varningarna.
+HTTP 409 betyder att ett annat jobb har flyttat importläget. Invänta det jobbet.
+Även efter förlorat HTTP-svar hämtar nästa körning senast bekräftade position
+från API:t och fortsätter om filerna fortfarande stämmer.
 
 Manifesten har `backoffLimit: 0`, `restartPolicy: Never`, 10 minuters deadline och
-`concurrencyPolicy: Forbid`. Drift kan starta en kontrollerad omkörning. Nästa
-schemalagda körning försöker med hela underlaget igen. Varje jobb har 256 MiB
-minnesgräns, 500m CPU och 64 MiB temporär lagringsgräns. Filinnehåll hålls inom
-kodens gränser i minnet, utan permanenta rådatakopior. API:t belastas också och
+`concurrencyPolicy: Forbid`. Drift kan starta en kontrollerad omkörning. Varje
+jobb har 256 MiB minnesgräns, 500m CPU och 64 MiB temporär lagringsgräns.
+Jobbet håller filinnehåll i minnet per omgång. API:t belastas också och
 har en egen minnesgräns på 512 MiB; verifiera den med de verkliga filstorlekarna.
 
 Koppla Failed Job och utebliven lyckad import till den etablerade övervakningen.

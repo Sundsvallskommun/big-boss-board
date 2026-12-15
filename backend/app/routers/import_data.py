@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin_access import AdminAccessRoute
 from app.db import get_session
+from app.report_import import ReportKind
+from app.services import smb_import
+from app.smb_contract import SmbPosition, SmbSvar
 from app.schemas import (
     EkonomiCsvSerie,
     ExportFiler,
@@ -23,10 +26,11 @@ from app.schemas import (
     ImportResultat,
     SjukImport,
     SjukResultat,
+    SmbOmgang,
 )
 from app.services.ekonomi_import import (
     csv_to_payload,
-    valj_ekonomifiler,
+    EkonomiUrval,
     csvs_to_serie_payload,
     import_ekonomi,
     report_to_payload,
@@ -119,7 +123,9 @@ async def import_ekonomi_filer_endpoint(
 ) -> dict:
     """Välj ordinarie dagsuttag och importera månadsserien via API eller CLI."""
     try:
-        payload = EkonomiImport(**csvs_to_serie_payload(valj_ekonomifiler(body.filer)))
+        urval = EkonomiUrval()
+        urval.lagg_till(body.filer)
+        payload = urval.sammanstall()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return await import_ekonomi(session, payload, bevara_historik=True)
@@ -140,3 +146,23 @@ async def import_hme_rapport_endpoint(body: HmeRapportImport, session: AsyncSess
 @router.post("/sjukfranvaro-filer", response_model=SjukResultat)
 async def import_sjukfranvaro_filer_endpoint(body: ExportFiler, session: AsyncSession = Depends(get_session)) -> dict:
     return await import_sjukfiler(session, body.filer)
+
+
+@router.get("/smb/{typ}", response_model=SmbPosition)
+async def smb_position(typ: ReportKind, session: AsyncSession = Depends(get_session)) -> SmbPosition:
+    """Senast bekräftade position, utan källdata eller filnamn."""
+    return await smb_import.position(session, typ)
+
+
+@router.post("/smb/{typ}", response_model=SmbSvar)
+async def smb_omgang(
+    typ: ReportKind, body: SmbOmgang, session: AsyncSession = Depends(get_session),
+) -> SmbSvar:
+    """En sorterad omgång. Sista omgången publicerar hela urvalet i samma transaktion."""
+    try:
+        return await smb_import.ta_emot(session, typ, body)
+    except smb_import.InaktuellImport:
+        raise HTTPException(status_code=409, detail="Importläget har ändrats. Starta om jobbet.") from None
+    except ValueError:
+        await session.rollback()
+        raise HTTPException(status_code=400, detail="Kontrollera rapporturval och organisationskoppling.") from None
