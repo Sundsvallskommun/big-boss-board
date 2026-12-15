@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { BrandLockup } from "@/components/BrandLockup";
 import { UserMenu } from "@/components/UserMenu";
-import { TrendingUp, TrendingDown, ChevronLeft, MessagesSquare, ArrowUp } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import {
   type DialogueDetail,
+  type DialogueArea,
   type Activity,
   type ActivityPatch,
   type AreaStatus,
@@ -18,49 +19,99 @@ import {
   deleteCompletedActivity,
 } from "@/lib/api";
 import { areaIcon } from "./icons";
-import { AREA_DIMENSIONS, STATUS, measurementTokens, kortStatus } from "./status";
+import { AREA_DIMENSIONS, STATUS, measurementTokens, kortStatus, type StatusTokens } from "./status";
 import { diffLegend, diffText } from "@/lib/ekonomi";
+import { AnteckningsblockDock } from "./Anteckningsblock";
 import { DetailPanel } from "./DetailPanel";
 import { SjukUnderlagPanel } from "./SjukUnderlagPanel";
 import { QuestionPanel } from "./QuestionPanel";
 import { ActivitiesSection } from "./Activities";
+import { NASTA_OMRADE_ATTR, type NastaOmrade } from "./NastaOmrade";
 
-// Inga dolda nyckeltal längre. Verksamhet, Digital transformation och Kommunikativt
-// ledarskap visas som dialogfråge-kort utan mätdata, med manuellt satt status (§16–17).
-const DOLDA_OMRADEN = new Set<string>();
+function procent(tal: number, max: number) {
+  return Math.min(100, Math.max(0, tal / max * 100));
+}
 
-function TillKortenKnapp({ stripRef }: { stripRef: RefObject<HTMLDivElement | null> }) {
-  const [visible, setVisible] = useState(false);
+/** Höjd ovanför panelen som det fasta sidhuvudet och den kompakta kortraden tar.
+ *  Används som scroll-marginal så att panelens rubrik aldrig hamnar under dem. */
+const SCROLL_MARGINAL = "scroll-mt-144";
+const SCROLL_MARGINAL_PX = 144;
 
+/** Sant när KPI-stripen har scrollats upp bakom sidhuvudet + kortraden (inte när den ligger
+ *  under fönstret). Linjen ligger vid scroll-marginalen, inte vid fönstrets överkant: annars
+ *  blev en remsa av de stora korten kvar under sidhuvudet på korta sidor, utan att den
+ *  kompakta raden kom fram. Raden täcker remsan när den väl visas. */
+function useStripPassed(stripRef: RefObject<HTMLDivElement | null>) {
+  const [passed, setPassed] = useState(false);
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
     const observer = new IntersectionObserver(
-      ([entry]) => setVisible(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0),
+      ([entry]) =>
+        setPassed(
+          !entry.isIntersecting &&
+            entry.boundingClientRect.bottom <= (entry.rootBounds?.top ?? 0),
+        ),
+      { threshold: 0, rootMargin: `-${SCROLL_MARGINAL_PX}px 0px 0px 0px` },
     );
     observer.observe(strip);
     return () => observer.disconnect();
   }, [stripRef]);
+  return passed;
+}
 
-  function visaKorten() {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-    document.getElementById("huvudinnehall")?.focus({ preventScroll: true });
-  }
-
+/** Kompakt kortrad som hänger under sidhuvudet när de stora korten har scrollats bort,
+ *  så att området kan bytas var man än är på sidan — utan att scrolla upp först. */
+function KortFlikar({
+  areas,
+  selected,
+  ton,
+  onValj,
+}: {
+  areas: DialogueArea[];
+  selected: string;
+  ton: (item: DialogueArea) => StatusTokens | null;
+  onValj: (key: string) => void;
+}) {
   return (
-    <button
-      type="button"
-      onClick={visaKorten}
-      aria-hidden={!visible}
-      tabIndex={visible ? 0 : -1}
-      className={`fixed bottom-24 right-24 z-40 inline-flex items-center gap-8 rounded-full bg-vattjom-surface-primary px-16 py-12 text-small font-semibold text-white shadow-lg transition hover:bg-vattjom-text-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none ${
-        visible ? "opacity-100" : "pointer-events-none translate-y-8 opacity-0"
-      }`}
+    <nav
+      aria-label="Byt område"
+      className="absolute inset-x-0 top-full border-b border-hairline bg-background-content shadow-xs"
     >
-      <ArrowUp size={16} strokeWidth={2.4} aria-hidden="true" />
-      Visa korten
-    </button>
+      <ul className="mx-auto flex max-w-[1180px] gap-8 overflow-x-auto px-24 py-8 md:px-32 xl:max-w-[1440px]">
+        {areas.map((item) => {
+          const { area } = item;
+          const Ikon = areaIcon(area.ikon);
+          const st = ton(item);
+          const isSel = area.key === selected;
+          return (
+            <li key={area.key} className="shrink-0 md:min-w-0 md:flex-1">
+              {/* Samma färger som de stora korten: tonad statusbakgrund + färgad list upptill. */}
+              <button
+                type="button"
+                aria-pressed={isSel}
+                onClick={() => onValj(area.key)}
+                className={`flex w-full flex-col overflow-hidden rounded-8 border text-left text-small font-semibold leading-tight transition hover:border-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+                  st ? st.soft : "bg-background-content"
+                } ${isSel ? "border-vattjom-surface-primary card-selected" : "border-hairline"}`}
+              >
+                <span className={`h-3 w-full ${st ? st.solid : "bg-divider"}`} aria-hidden="true" />
+                <span className="flex w-full min-w-0 items-center gap-8 px-8 py-6">
+                  <Ikon
+                    size={16}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                    className={`shrink-0 ${st ? st.solidText : "text-vattjom-text-primary"}`}
+                  />
+                  <span className="truncate">{area.short ?? area.namn}</span>
+                  {st && <span className="sr-only">, {st.legend}</span>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 
@@ -72,7 +123,7 @@ export function Dashboard({
   /** Inloggad användare (saml-läget) — skickas från server-sidan; null döljer menyn. */
   sessionUser?: { name: string; email: string; role: "admin" | "user" } | null;
 }) {
-  const areas = dialogue.areas.filter((a) => !DOLDA_OMRADEN.has(a.area.key));
+  const { areas } = dialogue;
 
   const [selected, setSelected] = useState(areas[0]?.area.key ?? "");
   // Aktiviteter per område, initierat från servern; uppdateras vid lägg-till/klarrapport.
@@ -84,6 +135,10 @@ export function Dashboard({
     Object.fromEntries(areas.map((a) => [a.area.key, a.status_historik ?? []])),
   );
 
+  // Om anteckningspanelen är utfälld.
+  const [anteckningarOppna, setAnteckningarOppna] = useState(false);
+  const stangAnteckningar = useCallback(() => setAnteckningarOppna(false), []);
+
   const selectedIndex = Math.max(
     0,
     areas.findIndex((a) => a.area.key === selected),
@@ -91,9 +146,45 @@ export function Dashboard({
   const current = areas[selectedIndex];
   const stripRef = useRef<HTMLDivElement>(null);
 
-  function scrollToDetail() {
-    document.getElementById("detail")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const stripPassed = useStripPassed(stripRef);
+
+  /** Kortets statusfärg — samma regel som de stora korten. */
+  function kortTon(item: DialogueArea): StatusTokens | null {
+    const m = item.measurement;
+    if (!m) {
+      const st = kortStatus(historik[item.area.key] ?? [], AREA_DIMENSIONS[item.area.key] ?? null);
+      return st ? STATUS[st] : null;
+    }
+    return measurementTokens(m.status);
   }
+
+  /** Visar valt område från början: panelens rubrik hamnar direkt under sidhuvudet
+   *  och kortraden (scroll-marginalen på #detail). */
+  function valjOmrade(key: string, fokusNasta = false) {
+    setSelected(key);
+    const reducerad = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Vänta en bildruta så att den nya panelen hunnit renderas innan vi mäter.
+    requestAnimationFrame(() => {
+      document
+        .getElementById("detail")
+        ?.scrollIntoView({ behavior: reducerad ? "auto" : "smooth", block: "start" });
+      // Knappen som klickades försvann med den gamla panelen — lägg fokus på samma knapp
+      // i den nya, så att man kan stega vidare med tangentbordet.
+      if (fokusNasta) {
+        document
+          .querySelector<HTMLElement>(`#detail [${NASTA_OMRADE_ATTR}]`)
+          ?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  // "Nästa område" i panelen: går i kortens ordning och börjar om efter det sista.
+  const nastaItem = areas.length > 1 ? areas[(selectedIndex + 1) % areas.length] : null;
+  const nasta: NastaOmrade | null = nastaItem && {
+    namn: nastaItem.area.namn,
+    tillBorjan: selectedIndex === areas.length - 1,
+    onClick: () => valjOmrade(nastaItem.area.key, true),
+  };
 
   async function addActivity(key: string, areaId: number, text: string) {
     const created = await createActivity(dialogue.id, areaId, text);
@@ -141,58 +232,45 @@ export function Dashboard({
       {/* ===== Topbar ===== */}
       <header className="sticky top-0 z-30 border-b border-hairline bg-background-content">
         <div className="mx-auto flex max-w-[1180px] items-center justify-between gap-16 px-24 py-16 md:px-32 xl:max-w-[1440px]">
-          <BrandLockup />
-          <span className="flex items-center gap-16">
+          <BrandLockup kompaktPaMobil />
+          <div className="flex min-w-0 items-center gap-16 md:gap-24">
+            {/* Vilken verksamhet dialogen gäller — sidans rubrik, men i sidhuvudet så att
+                den syns var man än är på sidan och inte tar höjd ovanför korten. */}
+            <div className="min-w-0 rounded-8 border border-hairline bg-background-200 px-12 py-4">
+              <div className="eyebrow-sm hidden truncate sm:block">Uppföljningsdialog</div>
+              <h1 className="line-clamp-2 wrap-anywhere text-small font-semibold leading-tight md:truncate" title={dialogue.organisation.namn}>
+                {dialogue.organisation.namn}
+              </h1>
+            </div>
             <Link
               href="/"
-              className="inline-flex items-center gap-4 truncate rounded-md text-base font-semibold tracking-tight text-dark-secondary transition hover:text-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              aria-label="Alla verksamheter"
+              className="inline-flex shrink-0 items-center gap-4 rounded-md text-base font-semibold tracking-tight text-dark-secondary transition hover:text-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <ChevronLeft size={16} aria-hidden="true" />
-              Alla verksamheter
+              <span className="hidden md:inline">Alla verksamheter</span>
             </Link>
             {sessionUser && <UserMenu user={sessionUser} />}
-          </span>
+          </div>
         </div>
+        {stripPassed && areas.length > 0 && (
+          <KortFlikar areas={areas} selected={selected} ton={kortTon} onValj={valjOmrade} />
+        )}
       </header>
 
       <main
         id="huvudinnehall"
         tabIndex={-1}
-        className="mx-auto max-w-[1180px] px-24 pb-[96px] pt-32 outline-hidden md:px-32 md:pt-40 xl:max-w-[1440px]"
+        className="mx-auto max-w-[1180px] px-24 pb-96 pt-16 outline-hidden md:px-32 md:pt-20 xl:max-w-[1440px]"
       >
-        {/* ===== Rubrik + kontext ===== */}
-        <div className="mb-32 flex flex-wrap items-end justify-between gap-x-32 gap-y-16">
-          <div>
-            <div className="eyebrow mb-8">Uppföljningsdialog · chef &amp; chef</div>
-            <h1 className="font-header text-h1 font-bold leading-tight tracking-tight">
-              Samlad bild för <span className="text-vattjom-text-primary">dialog</span>
-            </h1>
-            <p className="mt-8 max-w-[576px] text-base leading-relaxed text-dark-secondary">
-              Gå igenom nyckeltalen och fånga aktiviteter och åtgärder direkt i samtalet — hoppa
-              fritt mellan områdena.
-            </p>
-          </div>
-          <div className="flex items-center gap-16 rounded-12 border border-hairline bg-background-content px-16 py-12">
-            <div>
-              <div className="eyebrow-sm">Verksamhet</div>
-              <div className="mt-2 text-base font-semibold leading-tight">
-                {dialogue.organisation.namn}
-              </div>
-              <div className="text-small leading-tight text-dark-secondary">Sundsvalls kommun</div>
-            </div>
-          </div>
-        </div>
-
-        {/* ===== KPI-strip: statuslegend (rubrik borttagen — sektioner saknar rubriker) ===== */}
-        <div className="mb-12 flex items-end justify-end gap-12">
-          <div className="hidden items-center gap-16 pb-4 md:flex">
-            {(["good", "warn", "alert"] as const).map((st) => (
-              <span key={st} className="eyebrow-sm flex items-center gap-6">
-                <span className={`inline-block h-10 w-10 rounded-full ${STATUS[st].solid}`} />
-                {STATUS[st].legend}
-              </span>
-            ))}
-          </div>
+        {/* ===== Statusförklaring (rubriken = verksamheten, ligger i sidhuvudet) ===== */}
+        <div className="mb-8 hidden items-center justify-end gap-16 md:flex">
+          {(["good", "warn", "alert"] as const).map((st) => (
+            <span key={st} className="eyebrow-sm flex items-center gap-6">
+              <span className={`inline-block h-10 w-10 rounded-full ${STATUS[st].solid}`} />
+              {STATUS[st].legend}
+            </span>
+          ))}
         </div>
 
         {areas.length === 0 && (
@@ -209,161 +287,53 @@ export function Dashboard({
             const AreaIcon = areaIcon(area.ikon);
             const isSel = area.key === selected;
 
-            // Nyckeltal utan mätdata (§16–17) → dialogfråge-kort med manuellt satt status.
-            // Verksamhet har flera dimensioner → kortets färg = värsta av dem.
-            if (!m) {
-              const effektiv = kortStatus(historik[area.key] ?? [], AREA_DIMENSIONS[area.key] ?? null);
-              const st = effektiv ? STATUS[effektiv] : null;
-              return (
-                <button
-                  key={area.key}
-                  type="button"
-                  aria-pressed={isSel}
-                  onClick={() => {
-                    setSelected(area.key);
-                    scrollToDetail();
-                  }}
-                  className={`flex flex-col overflow-hidden rounded-12 border text-left transition hover:-translate-y-2 hover:border-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
-                    st ? st.soft : "bg-background-content"
-                  } ${isSel ? "border-vattjom-surface-primary card-selected" : "border-hairline"}`}
-                >
-                  <span className={`h-4 w-full ${st ? st.solid : "bg-divider"}`} aria-hidden="true" />
-                  <span className="flex h-full flex-col gap-16 p-20">
-                    {/* Rubrikrad (samma som datakorten) */}
-                    <span className="flex items-center gap-10">
-                      <span
-                        className={`icon-chip grid h-40 w-40 shrink-0 place-items-center rounded-12 bg-background-content ${
-                          st ? st.solidText : "text-vattjom-text-primary"
-                        }`}
-                      >
-                        <AreaIcon size={20} strokeWidth={2} aria-hidden="true" />
-                      </span>
-                      <span className="text-base font-semibold leading-tight tracking-tight">
-                        {area.short ? `${area.namn} (${area.short})` : area.namn}
-                      </span>
-                    </span>
-
-                    {/* Status (parallell till datakortens värde-rad → samma höjd) */}
-                    <span className="flex items-end justify-between gap-12">
-                      <span
-                        className={`font-header text-h2 font-bold leading-tight tracking-tight xl:text-h3 ${
-                          st ? st.text : "text-dark-secondary"
-                        }`}
-                      >
-                        {st ? st.legend : "Ej satt"}
-                      </span>
-                    </span>
-
-                    {/* Footer (parallell till mätare-raden) */}
-                    <span className="mt-auto flex items-center justify-between gap-8">
-                      <span className="eyebrow-sm flex items-center gap-6 text-dark-secondary">
-                        <MessagesSquare size={14} strokeWidth={2} aria-hidden="true" />
-                        {area.questions.length}{" "}
-                        {area.questions.length === 1 ? "dialogfråga" : "dialogfrågor"}
-                      </span>
-                      {st && (
-                        <span className={`eyebrow-sm flex shrink-0 items-center gap-6 ${st.text}`}>
-                          <span
-                            className={`inline-block h-8 w-8 rounded-full ${st.solid}`}
-                            aria-hidden="true"
-                          />
-                          Manuell status
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </button>
-              );
-            }
-
-            // Ekonomikortet visar EN datapunkt: diff budget–prognos. Ingen trendrad
-            // (jämförelsen finns i diagrammet) och ingen mätare (den mäter ackumulerat
-            // utfall mot ackumulerad budget — ett annat mått). Samma regel i DetailPanel.
-            const ekonomi = m.details?.typ === "ekonomi" ? m.details : null;
-            const ekDiff = ekonomi ? m.value_num : null;
-            const s = measurementTokens(m.status);
-            const visaTrend = !ekonomi;
-            const visaMatare = !ekonomi && m.value_num !== null;
-            const TrendIcon = m.trend_dir === "up" ? TrendingUp : TrendingDown;
-            const fillPct = Math.min(100, ((m.value_num ?? 0) / m.bar_max) * 100);
-            const targetPct = Math.min(100, (m.target_num / m.bar_max) * 100);
+            const st = kortTon(item);
+            const ekonomi = m?.details?.typ === "ekonomi";
+            const matare = m && !ekonomi && m.value_num !== null && m.bar_max > 0
+              ? { varde: procent(m.value_num, m.bar_max), mal: procent(m.target_num, m.bar_max) }
+              : null;
 
             return (
               <button
                 key={area.key}
                 type="button"
                 aria-pressed={isSel}
-                onClick={() => {
-                  setSelected(area.key);
-                  scrollToDetail();
-                }}
-                className={`flex flex-col overflow-hidden rounded-12 border text-left transition hover:-translate-y-2 hover:border-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${s.soft} ${
+                onClick={() => valjOmrade(area.key)}
+                className={`flex flex-col overflow-hidden rounded-12 border text-left transition hover:-translate-y-2 hover:border-dark-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none ${st?.soft ?? "bg-background-content"} ${
                   isSel ? "border-vattjom-surface-primary card-selected" : "border-hairline"
                 }`}
               >
-                <span className={`h-4 w-full ${s.solid}`} aria-hidden="true" />
-                <span className="flex h-full flex-col gap-16 p-20">
-                  {/* Rubrikrad: ikon + namn (får plats på bredden, bryts vid behov) */}
-                  <span className="flex items-center gap-10">
-                    <span className={`icon-chip grid h-40 w-40 shrink-0 place-items-center rounded-12 bg-background-content ${s.solidText}`}>
-                      <AreaIcon size={20} strokeWidth={2} aria-hidden="true" />
+                <span className={`h-4 w-full ${st?.solid ?? "bg-divider"}`} aria-hidden="true" />
+                <span className="flex h-full w-full flex-col gap-10 px-10 py-12 md:px-16">
+                  <span className="flex items-center gap-8">
+                    <span className={`icon-chip grid h-32 w-32 shrink-0 place-items-center rounded-8 bg-background-content ${st?.solidText ?? "text-vattjom-text-primary"}`}>
+                      <AreaIcon size={16} strokeWidth={2} aria-hidden="true" />
                     </span>
-                    <span className="text-base font-semibold leading-tight tracking-tight">
-                      {area.short ? `${area.namn} (${area.short})` : area.namn}
+                    <span className="min-w-0 wrap-anywhere text-small font-semibold leading-tight tracking-tight" title={area.namn}>
+                      {area.short ?? area.namn}
+                      {area.short && <span className="sr-only">, {area.namn}</span>}
                     </span>
                   </span>
-
-                  {/* Värdet på egen rad (får hela bredden → radbryts inte), förändringen under. */}
-                  <span className="block">
-                    <span className="block font-header text-h1 font-bold leading-none tracking-tight xl:text-h3 xl:leading-tight">
-                      {ekonomi ? diffText(ekDiff) : m.value_text}
-                    </span>
-                    {ekonomi && (
-                      <span className="mt-6 block text-small text-dark-secondary">
-                        Diff budget–prognos
-                      </span>
-                    )}
-                    {visaTrend && (
-                      <span
-                        className={`mt-6 flex items-center gap-6 text-small font-semibold ${
-                          m.trend_dir === null
-                            ? "text-dark-secondary"
-                            : m.trend_good
-                            ? "text-status-good"
-                            : "text-status-alert"
-                        }`}
-                      >
-                        {m.trend_dir && (
-                          <TrendIcon size={16} strokeWidth={2.4} aria-hidden="true" />
-                        )}
-                        <span className="truncate">{m.trend_text}</span>
-                      </span>
-                    )}
-                  </span>
-
-                  {/* Mätare + mål. Ekonomi saknar mätare — målet är ett tillstånd,
-                      inte ett tal att fylla upp mot. */}
-                  <span className="mt-auto block">
-                    {visaMatare && (
-                      <span className="meter block">
-                        <span className={`meter-fill block ${s.solid}`} style={{ width: `${fillPct}%` }} />
-                        <span className="meter-target" style={{ left: `calc(${targetPct}% - 1px)` }} />
-                      </span>
-                    )}
-                    <span className="eyebrow-sm mt-8 flex items-center justify-between gap-8">
-                      <span className="truncate">
+                  {m ? (
+                    <span className="block wrap-anywhere font-header text-h3 font-bold leading-tight tracking-tight xl:text-h4">
+                      {ekonomi ? diffText(m.value_num) : m.value_text}
+                      <span className="sr-only">
                         {ekonomi
-                          ? "Mål Budget i balans"
-                          : area.lower_better
-                          ? `Lägre = bättre · Mål ${m.target_text}`
-                          : `Mål ${m.target_text}`}
-                      </span>
-                      <span className={`flex shrink-0 items-center gap-6 ${s.text}`}>
-                        <span className={`inline-block h-8 w-8 rounded-full ${s.solid}`} aria-hidden="true" />
-                        {ekonomi ? diffLegend(ekDiff) : s.legend}
+                          ? `, prognos minus helårsbudget, ${diffLegend(m.value_num)}`
+                          : `, mål ${m.target_text}, ${st?.legend}`}
                       </span>
                     </span>
-                  </span>
+                  ) : (
+                    <span className={`block font-header text-h3 font-bold leading-tight tracking-tight xl:text-h4 ${st?.text ?? "text-dark-secondary"}`}>
+                      {st?.legend ?? "Ej satt"}
+                    </span>
+                  )}
+                  {matare && (
+                    <span className="meter mt-auto block">
+                      <span className={`meter-fill block ${st?.solid}`} style={{ width: `${matare.varde}%` }} />
+                      <span className="meter-target" style={{ left: `calc(${matare.mal}% - 1px)` }} />
+                    </span>
+                  )}
                 </span>
               </button>
             );
@@ -371,7 +341,7 @@ export function Dashboard({
         </div>
 
         {/* ===== Dialogpanel ===== */}
-        <div id="detail">
+        <div id="detail" className={SCROLL_MARGINAL}>
           {current && <SjukUnderlagPanel item={current} />}
           {current &&
             (current.measurement ? (
@@ -381,6 +351,7 @@ export function Dashboard({
                 index={selectedIndex}
                 total={areas.length}
                 activities={activities[current.area.key] ?? []}
+                nasta={nasta}
               />
             ) : (
               <QuestionPanel
@@ -388,6 +359,7 @@ export function Dashboard({
                 item={current}
                 index={selectedIndex}
                 total={areas.length}
+                nasta={nasta}
                 historik={historik[current.area.key] ?? []}
                 dimensions={AREA_DIMENSIONS[current.area.key] ?? null}
                 onSaveStatus={(status, kommentar, dimension) =>
@@ -397,7 +369,7 @@ export function Dashboard({
             ))}
           {current && (
             <ActivitiesSection
-              key={current.area.key}
+              key={`aktiviteter-${current.area.key}`}
               activities={activities[current.area.key] ?? []}
               onAddActivity={(text) => addActivity(current.area.key, current.area.id, text)}
               onMarkKlar={(activityId, notering) => markKlar(current.area.key, activityId, notering)}
@@ -406,7 +378,20 @@ export function Dashboard({
             />
           )}
         </div>
-        <TillKortenKnapp stripRef={stripRef} />
+        {/* Utkast och pågående sparningar lever kvar när man växlar kort. */}
+        {areas.map(({ area }) => (
+          <AnteckningsblockDock
+            key={`${dialogue.organisation.id}-${area.id}`}
+            aktiv={area.id === current?.area.id}
+            oppen={anteckningarOppna}
+            onOppna={() => setAnteckningarOppna(true)}
+            onStang={stangAnteckningar}
+            organisationId={dialogue.organisation.id}
+            areaId={area.id}
+            kortNamn={area.namn}
+            block={dialogue.anteckningsblock?.find((b) => b.kpi_area_id === area.id)}
+          />
+        ))}
       </main>
     </>
   );

@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.db import get_session
 from app.models import (
     Activity,
+    Anteckningsblock,
     AreaStatus,
     Dialogue,
     KpiArea,
@@ -134,6 +135,10 @@ async def get_dialogue(
         for area in all_areas
     ]
 
+    anteckningsblock = (
+        await session.execute(select(Anteckningsblock).filter_by(organisation_id=org_id))
+    ).scalars().all()
+
     return DialogueDetail(
         id=dialogue.id,
         period=dialogue.period,
@@ -142,4 +147,5 @@ async def get_dialogue(
         organisation=dialogue.organisation,
         ansvarig_chef=dialogue.ansvarig_chef,
         areas=areas,
+        anteckningsblock=anteckningsblock,
     )

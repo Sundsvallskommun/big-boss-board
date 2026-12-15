@@ -20,18 +20,18 @@ import {
 import type { Activity, DialogueArea } from "@/lib/api";
 import { areaIcon } from "./icons";
 import { STATUS, measurementTokens } from "./status";
-import {
-  diffText,
-} from "@/lib/ekonomi";
+import { diffText } from "@/lib/ekonomi";
 import {
   KR_PER_ANSTALLD_PE_AR,
   KR_PER_ANSTALLD_PE_MANAD,
   SJUK_MAL,
   krText,
   sjukKostnad,
+  senasteSjukaret,
 } from "@/lib/sjukfranvaro";
 import { InfoPopover } from "./InfoPopover";
 import { SjukfranvaroNivaer } from "./SjukfranvaroNivaer";
+import { NastaOmradeKnapp, type NastaOmrade } from "./NastaOmrade";
 
 /** Diagrammen laddas bara i webbläsaren (ssr: false). recharts är tungt att
  *  server-rendera och ger inget värde på servern (ResponsiveContainer mäter först
@@ -48,16 +48,16 @@ const ChartPlaceholder = ({ height }: { height: number }) => (
 
 const HmeNivaer = dynamic(() => import("./HmeNivaer").then((m) => m.HmeNivaer), {
   ssr: false,
-  loading: () => <ChartPlaceholder height={320} />,
+  loading: () => <ChartPlaceholder height={260} />,
 });
 
 const EkonomiDiffChart = dynamic(
   () => import("./charts/EkonomiDiffChart").then((m) => m.EkonomiDiffChart),
-  { ssr: false, loading: () => <ChartPlaceholder height={340} /> },
+  { ssr: false, loading: () => <ChartPlaceholder height={280} /> },
 );
 const SjukfranvaroChart = dynamic(
   () => import("./charts/SjukfranvaroChart").then((m) => m.SjukfranvaroChart),
-  { ssr: false, loading: () => <ChartPlaceholder height={360} /> },
+  { ssr: false, loading: () => <ChartPlaceholder height={290} /> },
 );
 
 /** Svensk ordningsändelse för datum i intervallet vi bryr oss om (1:a, 2:a, annars N:e). */
@@ -114,11 +114,14 @@ export function DetailPanel({
   item,
   index,
   total,
+  nasta,
   activities,
 }: {
   item: DialogueArea;
   index: number;
   total: number;
+  /** Knappen "Nästa område"; saknas när det bara finns ett område. */
+  nasta: NastaOmrade | null;
   activities: Activity[];
 }) {
   const { area } = item;
@@ -149,11 +152,8 @@ export function DetailPanel({
   // Perioden i löpande text ("juli 2026") — används där rutan ska säga vilket uttag
   // underlaget kommer ur.
   const sjukPeriodText = sjuk ? sjukManadLang(sjuk.period) : "";
-  // Diagrammet visar det senaste årets månadsstängningar. Serien kan vara längre än så
-  // (importen sparar allt som lästs in) — men tolv punkter är ett år, och äldre punkter
-  // skulle bara komprimera x-axeln utan att tillföra något i samtalet.
   const sjukAllaPunkter = sjuk?.serie ?? [];
-  const sjukSerie = sjukAllaPunkter.slice(-12).map((p, i) => ({
+  const sjukSerie = senasteSjukaret(sjukAllaPunkter).map((p, i) => ({
     period: manadKort(p.period, i === 0 || p.period.slice(5, 7) === "01"),
     total: p.total ?? null,
     kvinnor: p.kvinnor ?? null,
@@ -171,7 +171,7 @@ export function DetailPanel({
       : ekNetto
       ? [ekPunkt(ekonomiManadEtikett(ekonomi?.period), { diff: m.value_num })]
       : [];
-  // Kortets enda datapunkt — styr både siffra, färg och tolkningstext för ekonomi.
+  // Kortets enda datapunkt — styr både siffra, färg för ekonomi.
   const ekDiff = ekonomi ? m.value_num : null;
   const s = measurementTokens(m.status);
   const fmt = (v: number) => v.toFixed(1).replace(".", ",");
@@ -188,102 +188,90 @@ export function DetailPanel({
   // Faktarutan är infälld från start; klick på rubriken viker ut hela texten.
   const [infoOpen, setInfoOpen] = useState(false);
 
-  function scrollToAktiviteter() {
-    document.getElementById("aktiviteter")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
   return (
     <>
       {/* Översikt: huvud + ev. notis/faktaruta + graf. divide-y ger linjer mellan
           blocken utan hängande kant i botten. */}
       <section className="reveal divide-y divide-hairline overflow-hidden rounded-12 border border-hairline bg-background-content">
       {/* Panelhuvud — mjuk statston som tonar ut mot vitt (som prototypen) */}
-      <div className={`bg-linear-to-b to-background-content p-24 md:p-28 ${s.gradient}`}>
+      <div className={`bg-linear-to-b to-background-content p-16 md:p-20 ${s.gradient}`}>
         <div className="flex flex-wrap items-start justify-between gap-16">
-          <div className="flex items-start gap-14">
-            <span className="grid h-48 w-48 shrink-0 place-items-center rounded-12 border border-hairline bg-background-content text-vattjom-text-primary">
-              <AreaIcon size={24} strokeWidth={2} aria-hidden="true" />
+          <div className="flex min-w-0 items-start gap-14">
+            <span className="grid h-40 w-40 shrink-0 place-items-center rounded-8 border border-hairline bg-background-content text-vattjom-text-primary">
+              <AreaIcon size={20} strokeWidth={2} aria-hidden="true" />
             </span>
             <div>
               <div className="eyebrow-sm mb-4">
                 Område {index + 1} av {total}
               </div>
-              <h2 className="font-header text-h4 font-bold leading-tight tracking-tight">
+              <h2 className="wrap-anywhere hyphens-auto font-header text-h4 font-bold leading-tight tracking-tight">
                 {area.namn}
               </h2>
-              <p className="mt-6 max-w-[448px] text-small leading-snug text-dark-secondary">
-                {m.interpretation}
-              </p>
             </div>
           </div>
 
-          {/* Färgnivåer (tröskelvärden) — i-ikon med popover, för sjukfrånvaro */}
-          {area.key === "sjukfranvaro" && (
-            <InfoPopover title="Färgnivåer för sjukfrånvaro" label="Om färgnivåerna">
-              <SjukfranvaroNivaer />
-            </InfoPopover>
-          )}
+          <div className="flex flex-wrap items-center gap-8">
+            {/* Färgnivåer (tröskelvärden) — i-ikon med popover, för sjukfrånvaro */}
+            {area.key === "sjukfranvaro" && (
+              <InfoPopover title="Färgnivåer för sjukfrånvaro" label="Om färgnivåerna">
+                <SjukfranvaroNivaer />
+              </InfoPopover>
+            )}
+            {nasta && <NastaOmradeKnapp {...nasta} />}
+          </div>
         </div>
 
         {/* Nyckeltalsrad — stat-rutor: Utfall (statusfärgad) · Mål · Trend · Aktiviteter.
             Utan trendrutan (ekonomi) blir det tre kolumner i stället för fyra. */}
-        <dl className={`mt-24 grid grid-cols-2 gap-12 ${visaTrend ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+        <dl className={`mt-16 grid grid-cols-2 gap-10 ${visaTrend ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
           {/* Utfall — statusfärgad headline-ruta */}
-          <div className={`rounded-12 border p-16 ${s.soft} ${s.border}`}>
-            <dt className={`flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-[0.05em] ${s.text}`}>
+          <div className={`rounded-8 border px-12 py-10 ${s.soft} ${s.border}`}>
+            <dt className={`flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-wider ${s.text}`}>
               <Gauge size={14} strokeWidth={2.2} aria-hidden="true" />
               {ekonomi ? "Diff budget–prognos" : "Utfall"}
             </dt>
-            <dd className={`mt-6 font-header text-h3 font-bold leading-none ${s.text}`}>
+            <dd className={`mt-4 font-header text-h4 font-bold leading-tight ${s.text}`}>
               {ekonomi ? diffText(ekDiff) : m.value_text}
             </dd>
           </div>
 
           {/* Mål — för ekonomi är målet inte ett tal utan ett tillstånd */}
-          <div className="rounded-12 border border-hairline bg-background-content p-16">
-            <dt className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-[0.05em] text-dark-secondary">
+          <div className="rounded-8 border border-hairline bg-background-content px-12 py-10">
+            <dt className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-wider text-dark-secondary">
               <Target size={14} strokeWidth={2.2} aria-hidden="true" />
               Mål
             </dt>
-            <dd className="mt-6 font-header text-h4 font-bold leading-none text-dark-primary">
+            <dd className="mt-4 font-header text-large font-bold leading-tight text-dark-primary">
               {ekonomi ? "Budget i balans" : m.target_text}
             </dd>
           </div>
 
           {/* Trend — visas inte för ekonomi (se visaTrend) */}
           {visaTrend && (
-            <div className="rounded-12 border border-hairline bg-background-content p-16">
-              <dt className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-[0.05em] text-dark-secondary">
+            <div className="rounded-8 border border-hairline bg-background-content px-12 py-10">
+              <dt className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-wider text-dark-secondary">
                 <LineChart size={14} strokeWidth={2.2} aria-hidden="true" />
                 Trend
               </dt>
-              <dd className={`mt-6 flex items-center gap-6 text-large font-bold leading-snug ${trendColor}`}>
+              <dd className={`mt-4 flex items-center gap-6 text-base font-bold leading-snug ${trendColor}`}>
                 {hasTrend && <TrendIcon size={18} strokeWidth={2.4} aria-hidden="true" />}
                 <span className={hasTrend ? "" : "text-base font-semibold"}>{m.trend_text}</span>
               </dd>
             </div>
           )}
 
-          {/* Aktiviteter — klickbar: scrollar ner till aktivitetssektionen */}
-          <div
-            role="button"
-            tabIndex={0}
-            title="Hoppa till aktiviteter"
-            onClick={scrollToAktiviteter}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                scrollToAktiviteter();
-              }
-            }}
-            className="cursor-pointer rounded-12 border border-hairline bg-background-content p-16 text-left transition hover:border-vattjom-surface-primary focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <dt className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-[0.05em] text-dark-secondary">
-              <ListChecks size={14} strokeWidth={2.2} aria-hidden="true" />
-              Aktiviteter
-              <ArrowDown size={13} strokeWidth={2.4} className="ml-auto text-vattjom-text-primary" aria-hidden="true" />
+          <div className="relative rounded-8 border border-hairline bg-background-content px-12 py-10 transition hover:border-vattjom-surface-primary focus-within:outline-solid focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+            <dt>
+              <a
+                href="#aktiviteter"
+                className="flex items-center gap-6 font-mono text-[12px] font-semibold uppercase tracking-wider text-dark-secondary after:absolute after:inset-0 focus-visible:outline-hidden"
+              >
+                <ListChecks size={14} strokeWidth={2.2} aria-hidden="true" />
+                Aktiviteter
+                <ArrowDown size={13} strokeWidth={2.4} className="ml-auto text-vattjom-text-primary" aria-hidden="true" />
+              </a>
             </dt>
-            <dd className="mt-6 font-header text-h4 font-bold leading-none text-dark-primary">
+            <dd className="mt-4 font-header text-large font-bold leading-tight text-dark-primary">
               {activities.length === 0 ? (
                 "Inga än"
               ) : (
@@ -299,7 +287,7 @@ export function DetailPanel({
 
       {/* Datumberoende notis: ekonomidata är ofullständig tidigt i månaden (1–9, senare i jan) */}
       {ekonomiNotis?.ofullstandig && (
-        <div className="bg-warning-background-100 p-24 md:p-28">
+        <div className="bg-warning-background-100 p-16 md:p-20">
           <div className="flex items-start gap-12">
             <span className="mt-2 shrink-0 text-warning-text">
               <TriangleAlert size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -326,7 +314,7 @@ export function DetailPanel({
             aria-expanded={infoOpen}
             aria-controls={`kpi-info-${area.key}`}
             onClick={() => setInfoOpen((o) => !o)}
-            className="flex w-full items-center gap-12 p-24 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:p-28"
+            className="flex w-full items-center gap-12 p-16 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:p-20"
           >
             <span className="shrink-0 text-vattjom-text-primary">
               <Info size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -339,8 +327,8 @@ export function DetailPanel({
             />
           </button>
           {infoOpen && (
-            <div id={`kpi-info-${area.key}`} className="px-24 pb-24 md:px-28 md:pb-28">
-              <div className="max-w-[640px] space-y-10 pl-[30px] text-small leading-relaxed text-dark-secondary">
+            <div id={`kpi-info-${area.key}`} className="px-16 pb-16 md:px-20 md:pb-20">
+              <div className="max-w-[640px] space-y-10 pl-30 text-small leading-relaxed text-dark-secondary">
                 {area.info.split(/\n{2,}/).map((stycke, i) => (
                   <p key={i}>{stycke}</p>
                 ))}
@@ -352,7 +340,7 @@ export function DetailPanel({
 
       {/* Ekonomi (visas bara för ekonomi): klarar vi budgeten om vi fortsätter som nu? */}
       {ekonomi && (
-        <div className="bg-background-content p-24 md:p-28">
+        <div className="bg-background-content p-16 md:p-20">
           <div className="mb-12 flex items-start justify-between gap-8">
             <div className="flex items-center gap-8">
               <BarChart3 size={16} className="text-vattjom-text-primary" aria-hidden="true" />
@@ -395,7 +383,7 @@ export function DetailPanel({
 
       {/* Sjukfrånvaro (visas bara för sjukfrånvaro): total över tid + kön, samt fördelning */}
       {sjuk && (
-        <div className="bg-background-content p-24 md:p-28">
+        <div className="bg-background-content p-16 md:p-20">
           <div className="mb-12 flex items-start justify-between gap-8">
             <div className="flex items-center gap-8">
               <BarChart3 size={16} className="text-vattjom-text-primary" aria-hidden="true" />
@@ -453,7 +441,7 @@ export function DetailPanel({
               en fast del av sjukfrånvarokortet: saknas underlag står det varför, i stället
               för att rutan tyst försvinner. */}
           {sjuk && (
-            <div className="mt-20 rounded-12 border border-hairline bg-background-200 p-16">
+            <div className="mt-16 rounded-12 border border-hairline bg-background-200 p-12">
               <div className="flex items-start justify-between gap-8">
                 <div className="eyebrow-sm flex items-center gap-6">
                   <Coins size={13} aria-hidden="true" />
@@ -485,7 +473,7 @@ export function DetailPanel({
 
               {sjukKost && m.value_num !== null ? (
                 <>
-                  <p className="mt-8 font-header text-h3 font-bold leading-none">
+                  <p className="mt-6 font-header text-h4 font-bold leading-none">
                     {krText(sjukKost.kostnad)}{" "}
                     <span className="font-sans text-base font-semibold text-dark-secondary">
                       per år
@@ -534,7 +522,7 @@ export function DetailPanel({
           {/* Fördelning: långtid + åldersgrupper (kön visas i diagrammet ovan) */}
           {(typeof sjuk.langtidsandel === "number" ||
             (sjuk.aldersgrupper && sjuk.aldersgrupper.length > 0)) && (
-            <div className="mt-20 border-t border-hairline pt-16">
+            <div className="mt-16 border-t border-hairline pt-12">
               <p className="mb-12 text-small text-dark-secondary">
                 Fördelningen nedan är mätt likadant som kurvan: rullande 12 månader fram till{" "}
                 {sjukPeriodText || "senaste månadsstängningen"}.
@@ -576,7 +564,7 @@ export function DetailPanel({
       {/* HME-nedbrytning (visas bara för HME): totalens årsserie plus delperspektiven,
           som nivåkort med utfällbar graf. */}
       {hme && hme.matningar && (
-        <div className="bg-background-content p-24 md:p-28">
+        <div className="bg-background-content p-16 md:p-20">
           <div className="mb-12 flex items-start justify-between gap-8">
             <div className="flex items-center gap-8">
               <BarChart3 size={16} className="text-vattjom-text-primary" aria-hidden="true" />

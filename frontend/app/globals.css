@@ -112,6 +112,13 @@
     border-color: var(--color-hairline, currentcolor);
   }
 
+  /* Tailwind 4 ger knappar vanlig pekare (v3 gav handen). Allt klickbart ska visa
+     handen som länkarna gör — korten, den kompakta kortraden, flikar och knappar. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   html,
   body {
     /* Grå sidyta så vita kort (background-content) får djup. */

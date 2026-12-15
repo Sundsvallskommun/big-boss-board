@@ -239,7 +239,7 @@ export function SjukfranvaroChart({ data, mal }: { data: SjukChartPunkt[]; mal: 
       : "");
 
   return (
-    <div className="h-360 w-full" role="img" aria-label={sammanfattning}>
+    <div className="h-290 w-full" role="img" aria-label={sammanfattning}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 24, right: 40, bottom: 4, left: 0 }}>
           {/* Recharts 3 ritar godtyckliga element direkt i diagrammet; 2.x krävde <Customized>. */}

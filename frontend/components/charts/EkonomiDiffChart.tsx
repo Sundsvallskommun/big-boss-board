@@ -120,7 +120,7 @@ export function EkonomiDiffChart({ data }: { data: EkonomiDiffManad[] }) {
   const grans = Math.ceil((storst * 1.3) / 10) * 10;
 
   return (
-    <div className="h-[340px] w-full">
+    <div className="h-280 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 24, right: 16, bottom: 4, left: 0 }}>
           <XAxis

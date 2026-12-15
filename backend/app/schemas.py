@@ -139,6 +139,24 @@ class ActivityDeleted(BaseModel):
     id: int
 
 
+# ---- Anteckningar per verksamhet och område ------------------------------
+
+
+#: Anteckningsblocket är ett löpande dokument som växer över tid — generöst tak.
+MAX_ANTECKNINGSBLOCK_LEN = 200_000
+
+
+class AnteckningsblockOut(ORMModel):
+    id: int
+    kpi_area_id: int
+    text: str
+    uppdaterad_at: datetime | None
+
+
+class AnteckningsblockIn(BaseModel):
+    text: str = Field(max_length=MAX_ANTECKNINGSBLOCK_LEN)
+
+
 # ---- Inkorg: inkomna synpunkter/frågor/aktiviteter (intake) --------------
 
 
@@ -638,6 +656,8 @@ class DialogueDetail(BaseModel):
     organisation: OrganisationOut
     ansvarig_chef: PersonOut
     areas: list[DialogueArea]
+    # Ett anteckningsblock per kort som har något sparat.
+    anteckningsblock: list[AnteckningsblockOut]
 
 
 class DialogueSummary(BaseModel):

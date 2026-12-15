@@ -131,6 +131,26 @@ eller initiering. Manuell status sätts i dialogflödet: `POST /api/dialogues/{i
 
 Bakgrund/roadmap för dialog-only-nyckeltalen finns i [`BYGGPLAN.md`](BYGGPLAN.md) §16–17.
 
+## Anteckningar i dialogen
+
+`anteckningsblock` har en unik rad per verksamhet och nyckeltalsområde.
+Alla som har åtkomst till dialogen delar anteckningarna, även över flera
+dialogtillfällen. Endast öppen information får förekomma. Aktiviteter och
+manuell status behåller sina egna flöden per dialog.
+
+- `GET /api/dialogues/{id}` hämtar verksamhetens anteckningar tillsammans med korten.
+- `PUT /api/organisations/{organisation_id}/kort/{area_id}/anteckningsblock`
+  sparar hela texten, högst 200 000 tecken. Den som sparar senast skriver över
+  tidigare text. Det finns ingen versionshistorik. `AnteckningsblockDock`
+  behåller utkast vid kortbyte och skickar en sparning åt gången per kort i fliken.
+
+Anteckningarna lagras i PostgreSQL och ingår i den ordinarie databasbackupen.
+Se [drift och återställning](DEPLOY.md#införa-anteckningar).
+
+Den kompakta kortraden och de stora korten använder samma statusberäkning.
+Sjukfrånvarodiagrammet visar de senaste tolv kalendermånaderna räknat från
+senaste stängning. Luckor i serien lämnas kvar och importen bevarar historiken.
+
 ## Datainflöden
 
 **Organisationerna är master** (BYGGPLAN §18): förvaltningslistan bor i
@@ -344,9 +364,9 @@ Typkontroll: `frontend/node_modules/.bin/tsc --noEmit --incremental false -p fro
 Riktade prov från reporoten:
 
 ```sh
-backend/.venv/bin/python -m pytest backend/tests/test_ekonomi_import.py backend/tests/test_product_imports.py -q
+backend/.venv/bin/python -m pytest backend/tests/test_ekonomi_import.py backend/tests/test_product_imports.py backend/tests/test_anteckningar.py -q
 node --experimental-transform-types --test --test-concurrency=1 frontend/tests/product.test.mjs
-node --test --test-concurrency=1 frontend/tests/review.test.cjs frontend/tests/middleware.test.cjs frontend/tests/theme.test.mjs
+node --test --test-concurrency=1 frontend/tests/anteckningar.test.cjs frontend/tests/review.test.cjs frontend/tests/middleware.test.cjs frontend/tests/theme.test.mjs
 ```
 
 På utvecklings-Macen körs varje test, typkontroll, installation och bygge genom den

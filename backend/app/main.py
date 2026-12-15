@@ -14,6 +14,7 @@ from app.db import engine
 from app.routers import (
     activities,
     admin,
+    anteckningar,
     dialogues,
     import_data,
     kpi_areas,
@@ -54,6 +55,7 @@ app.include_router(auth_router)
 app.include_router(dialogues.router)
 app.include_router(kpi_areas.router)
 app.include_router(activities.router)
+app.include_router(anteckningar.router)
 app.include_router(import_data.router)
 app.include_router(submissions.router)
 app.include_router(status_content.router)

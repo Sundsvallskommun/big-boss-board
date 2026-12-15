@@ -187,6 +187,14 @@ export interface Activity {
 
 export type ActivityPatch = { text?: string; klar?: boolean; klar_notering?: string };
 
+/** Kortets delade text följer med mellan dialogtillfällen. */
+export interface Anteckningsblock {
+  id: number;
+  kpi_area_id: number;
+  text: string;
+  uppdaterad_at: string | null;
+}
+
 /** En manuellt satt status + kommentar för ett område (BYGGPLAN §16), per förvaltning.
  *  Append-only historik — en post per gång status sattes. */
 export interface AreaStatus {
@@ -254,6 +262,8 @@ export interface DialogueDetail {
   organisation: Organisation;
   ansvarig_chef: Person;
   areas: DialogueArea[];
+  /** Ett anteckningsblock per kort som har något sparat. */
+  anteckningsblock: Anteckningsblock[];
 }
 
 /** Bas-URL för server-side anrop. I webbläsaren används relativa /api via rewrites. */
@@ -417,4 +427,25 @@ export async function deleteCompletedActivity(activityId: number): Promise<void>
   await fetchJson<{ id: number }>(`/api/activities/${activityId}`, "Kunde inte ta bort aktiviteten", {
     method: "DELETE",
   });
+}
+
+/** Spara kortets anteckningsblock i sin helhet (skapas vid första sparningen).
+ *  `keepalive` låter sparningen slutföras även när panelen eller sidan stängs. */
+export async function sparaAnteckningsblock(
+  organisationId: number,
+  areaId: number,
+  text: string,
+  keepalive = false,
+): Promise<Anteckningsblock> {
+  const body = JSON.stringify({ text });
+  return fetchJson(
+    `/api/organisations/${organisationId}/kort/${areaId}/anteckningsblock`,
+    "Kunde inte spara anteckningarna",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: keepalive && new TextEncoder().encode(body).length <= 64 * 1024,
+    },
+  );
 }

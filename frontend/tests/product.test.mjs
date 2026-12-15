@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createActivity, deleteCompletedActivity, getDialogue, updateActivity } from '../lib/api.ts';
-import { sjukKostnad, krText, sjukSaknadeUppgifter } from '../lib/sjukfranvaro.ts';
+import { senasteSjukaret, sjukKostnad, krText, sjukSaknadeUppgifter } from '../lib/sjukfranvaro.ts';
 
 test('a missing write response is never retried and tells the user to verify', async () => {
   const original = globalThis.fetch;
@@ -84,4 +84,11 @@ test('missing staffing never uses an older reference count', () => {
       .map(grupp => ({grupp, varde: 0})) };
   assert.deepEqual(sjukSaknadeUppgifter(details, 0), ['antal anställda']);
   assert.deepEqual(sjukSaknadeUppgifter({...details, anstallda: 0}, 0), []);
+});
+
+test('sjukdiagrammet visar tolv kalendermånader trots luckor och bevarar historiken', () => {
+  const serie = ['2025-11-30', '2025-12-31', '2026-03-31', '2026-11-30'].map(period => ({ period }));
+  assert.deepEqual(senasteSjukaret(serie), serie.slice(1));
+  assert.equal(serie.length, 4);
+  assert.deepEqual(senasteSjukaret([]), []);
 });

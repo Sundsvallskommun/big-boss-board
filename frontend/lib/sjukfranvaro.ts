@@ -1,4 +1,4 @@
-import type { SjukfranvaroDetails } from "./api";
+import type { SjukfranvaroDetails, SjukPunkt } from "./api";
 
 /** Estimerad kostnad för sjukfrånvaro per förvaltning.
  *
@@ -100,4 +100,15 @@ export function sjukSaknadeUppgifter(details: SjukfranvaroDetails, total: number
     }
   }
   return saknas;
+}
+
+/** Ett år räknat från senaste stängningen. Luckor ska inte fyllas med äldre månader. */
+export function senasteSjukaret(serie: SjukPunkt[]): SjukPunkt[] {
+  const senaste = serie.at(-1);
+  if (!senaste) return [];
+  function manadsnummer(period: string) {
+    return Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7));
+  }
+  const grans = manadsnummer(senaste.period) - 12;
+  return serie.filter((punkt) => manadsnummer(punkt.period) > grans);
 }
