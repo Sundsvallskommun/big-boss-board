@@ -131,7 +131,7 @@ function ActivityRow({
               <Textarea
                 id={`${fieldId}-text`}
                 value={utkast}
-                rows={3}
+                rows={2}
                 maxLength={4000}
                 disabled={busy}
                 onChange={(e) => setUtkast(e.target.value)}
@@ -359,11 +359,11 @@ export function ActivitiesSection({
   return (
     <section
       id="aktiviteter"
-      className="reveal mt-16 scroll-mt-88 overflow-hidden rounded-12 border border-hairline bg-background-content"
+      className="reveal mt-12 scroll-mt-144 overflow-hidden rounded-12 border border-hairline bg-background-content"
     >
     <div className="grid lg:grid-cols-2">
       {/* Aktiviteter & åtgärder */}
-      <div className="border-hairline p-24 md:p-28 lg:border-r">
+      <div className="border-hairline p-16 md:p-20 lg:border-r">
         <div className="mb-4 flex items-center gap-10">
           <span className="grid h-34 w-34 shrink-0 place-items-center rounded-10 bg-vattjom-background-100 text-vattjom-text-primary">
             <ListChecks size={18} strokeWidth={2} aria-hidden="true" />
@@ -380,7 +380,7 @@ export function ActivitiesSection({
         </p>
 
         {activities.length === 0 ? (
-          <div className="flex flex-col items-center gap-8 rounded-12 border border-dashed border-hairline bg-background-200 px-16 py-28 text-center">
+          <div className="flex flex-col items-center gap-8 rounded-12 border border-dashed border-hairline bg-background-200 px-16 py-16 text-center">
             <ListChecks size={22} className="text-dark-secondary" aria-hidden="true" />
             <p className="max-w-260 text-small leading-snug text-dark-secondary">
               Inga aktiviteter ännu. Lägg till en till höger så dyker den upp här.
@@ -405,7 +405,7 @@ export function ActivitiesSection({
       </div>
 
       {/* Lägg till aktivitet */}
-      <div className="bg-background-200 p-24 md:p-28">
+      <div className="bg-background-200 p-16 md:p-20">
         <div className="mb-4 flex items-center gap-10">
           <span className="grid h-34 w-34 shrink-0 place-items-center rounded-10 bg-background-content text-vattjom-text-primary">
             <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -421,7 +421,7 @@ export function ActivitiesSection({
           <Textarea
             id={`${fieldId}-new`}
             className="w-full"
-            rows={3}
+            rows={2}
             value={nyText}
             maxLength={4000}
             disabled={addBusy}

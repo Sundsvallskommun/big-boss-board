@@ -6,6 +6,8 @@ const nextConfig = {
   // Liten Docker-image: serverar via en fristående Node-server.
   output: "standalone",
   poweredByHeader: false,
+  // Ge backend utrymme att även upptäcka överskridanden av filgränsen på 20 MB.
+  experimental: { proxyClientMaxBodySize: 21_000_000 },
   outputFileTracingRoot: path.join(__dirname),
   async headers() {
     return [{ source: "/(.*)", headers: [

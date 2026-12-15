@@ -84,7 +84,7 @@ export function HmeLineChart({ data, target }: { data: HmePoint[]; target: numbe
       <p className="mb-8 text-small text-dark-secondary">
         Grönt från {target}, gult från {target - HME_WARNING_MARGIN} till under {target}, rött under {target - HME_WARNING_MARGIN}.
       </p>
-      <div className="h-[320px] w-full">
+      <div className="h-260 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 24, right: 28, bottom: 8, left: 0 }}>
             <HmeGradient id={gradientId} target={target} />

@@ -187,6 +187,31 @@ export interface Activity {
 
 export type ActivityPatch = { text?: string; klar?: boolean; klar_notering?: string };
 
+export interface Filregler {
+  max_bytes: number;
+  filandelser: string[];
+}
+
+/** Fil i ett anteckningsblock. Laddas ned via `/api/filer/{id}`. */
+export interface AnteckningFil {
+  id: number;
+  filnamn: string;
+  content_type: string;
+  /** Bytes. */
+  storlek: number;
+  skapad_at: string;
+}
+
+/** Kortets löpande anteckningsblock — ett dokument som skrivs över tid,
+ *  med filer listade under. Finns bara för kort där något har sparats. */
+export interface Anteckningsblock {
+  id: number;
+  kpi_area_id: number;
+  text: string;
+  uppdaterad_at: string | null;
+  filer: AnteckningFil[];
+}
+
 /** En manuellt satt status + kommentar för ett område (BYGGPLAN §16), per förvaltning.
  *  Append-only historik — en post per gång status sattes. */
 export interface AreaStatus {
@@ -254,6 +279,9 @@ export interface DialogueDetail {
   organisation: Organisation;
   ansvarig_chef: Person;
   areas: DialogueArea[];
+  /** Ett anteckningsblock per kort som har något sparat. */
+  anteckningsblock: Anteckningsblock[];
+  filregler: Filregler | null;
 }
 
 /** Bas-URL för server-side anrop. I webbläsaren används relativa /api via rewrites. */
@@ -282,7 +310,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function fetchJson<T>(path: string, label: string, init: RequestInit = {}): Promise<T> {
   const writing = init.method !== undefined && init.method !== "GET";
   const attempts = writing ? 1 : 3;
-  const timeout = writing ? 15_000 : 5000;
+  const timeout = init.body instanceof Blob ? 60_000 : writing ? 15_000 : 5000;
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
@@ -417,4 +445,49 @@ export async function deleteCompletedActivity(activityId: number): Promise<void>
   await fetchJson<{ id: number }>(`/api/activities/${activityId}`, "Kunde inte ta bort aktiviteten", {
     method: "DELETE",
   });
+}
+
+export async function deleteAnteckningFil(filId: number): Promise<void> {
+  const res = await fetch(`/api/filer/${filId}`, { method: "DELETE", signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) {
+    throw new Error("Kunde inte ta bort filen.");
+  }
+}
+
+/** Spara kortets anteckningsblock i sin helhet (skapas vid första sparningen).
+ *  `keepalive` låter sparningen slutföras även när panelen eller sidan stängs. */
+export async function sparaAnteckningsblock(
+  organisationId: number,
+  areaId: number,
+  text: string,
+  keepalive = false,
+): Promise<Anteckningsblock> {
+  const body = JSON.stringify({ text });
+  return fetchJson(
+    `/api/organisations/${organisationId}/kort/${areaId}/anteckningsblock`,
+    "Kunde inte spara anteckningarna",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: keepalive && new TextEncoder().encode(body).length <= 64 * 1024,
+    },
+  );
+}
+
+/** Lägg en fil i kortets anteckningsblock (skapas vid behov). */
+export async function uploadAnteckningsblockFil(
+  organisationId: number,
+  areaId: number,
+  fil: File,
+): Promise<AnteckningFil> {
+  return fetchJson(
+    `/api/organisations/${organisationId}/kort/${areaId}/anteckningsblock/filer?filnamn=${encodeURIComponent(fil.name)}`,
+    `Kunde inte ladda upp ${fil.name}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: fil,
+    },
+  );
 }

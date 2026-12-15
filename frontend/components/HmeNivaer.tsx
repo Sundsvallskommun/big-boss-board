@@ -19,7 +19,7 @@ type Nivakey = (typeof NIVAER)[number]["key"];
 
 const HmeLineChart = dynamic(() => import("./charts/HmeLineChart").then((m) => m.HmeLineChart), {
   ssr: false,
-  loading: () => <div className="h-[320px] w-full animate-pulse rounded-12 bg-background-200" aria-hidden="true" />,
+  loading: () => <div className="h-260 w-full animate-pulse rounded-12 bg-background-200" aria-hidden="true" />,
 });
 
 /** Heltal utan decimal, annars en svensk decimal: 78 → "78", 78.5 → "78,5". */
@@ -115,12 +115,12 @@ export function HmeNivaer({
               }`}
             >
               <span className={`h-3 w-full ${st.solid}`} aria-hidden="true" />
-              <span className="flex h-full flex-col gap-8 p-14">
-                <span className="text-base font-semibold leading-tight tracking-tight">
+              <span className="flex h-full flex-col gap-6 px-12 py-10">
+                <span className="text-small font-semibold leading-tight tracking-tight">
                   {s.label}
                 </span>
                 <span className="block">
-                  <span className="block font-header text-h3 font-bold leading-none tracking-tight tabular-nums">
+                  <span className="block font-header text-h4 font-bold leading-none tracking-tight tabular-nums">
                     {visa(sist.value)}
                   </span>
                   <span className="mt-4 block text-small leading-snug text-dark-secondary">
