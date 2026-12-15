@@ -142,19 +142,6 @@ class ActivityDeleted(BaseModel):
 # ---- Anteckningar per verksamhet och område ------------------------------
 
 
-class Filregler(BaseModel):
-    max_bytes: int
-    filandelser: list[str]
-
-
-class AnteckningFilOut(ORMModel):
-    id: int
-    filnamn: str
-    content_type: str
-    storlek: int
-    skapad_at: datetime
-
-
 #: Anteckningsblocket är ett löpande dokument som växer över tid — generöst tak.
 MAX_ANTECKNINGSBLOCK_LEN = 200_000
 
@@ -164,7 +151,6 @@ class AnteckningsblockOut(ORMModel):
     kpi_area_id: int
     text: str
     uppdaterad_at: datetime | None
-    filer: list[AnteckningFilOut]
 
 
 class AnteckningsblockIn(BaseModel):
@@ -672,7 +658,6 @@ class DialogueDetail(BaseModel):
     areas: list[DialogueArea]
     # Ett anteckningsblock per kort som har något sparat.
     anteckningsblock: list[AnteckningsblockOut]
-    filregler: Filregler | None
 
 
 class DialogueSummary(BaseModel):

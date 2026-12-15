@@ -1,6 +1,4 @@
-"""Anteckningar och bilagor genom dialogens HTTP-kontrakt."""
-
-from pathlib import Path
+"""Delade textanteckningar genom dialogens HTTP-kontrakt."""
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -10,14 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.routers import anteckningar, dialogues
 from app.seed import seed
-from app.services import filer
-
-BINAR = {"Content-Type": "application/octet-stream"}
 
 
 @pytest.fixture
-async def api(db: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("FILER_DIR", str(tmp_path))
+async def api(db: AsyncSession):
     await seed(db)
     app = FastAPI()
     app.include_router(anteckningar.router)
@@ -60,54 +54,20 @@ async def test_per_organisation_och_kort(api):
     assert (await api.put(first, json={"text": ""})).json()["text"] == ""
 
 
-async def test_bilaga_fore_text_och_borttagning(api, tmp_path):
+async def test_text_sparas_och_lases_utan_filmetadata(api):
     path = await block_url(api)
-    posted = await api.post(
-        f"{path}/filer", params={"filnamn": "../rapport.txt"}, content=b"Rapport", headers=BINAR
-    )
-    assert posted.status_code == 201
-    info = posted.json()
-    assert info["filnamn"] == "rapport.txt" and "lagringsnamn" not in info
-    saved = await api.put(path, json={"text": "Granska rapporten"})
-    assert saved.json()["filer"] == [info]
-    assert (await dialog(api))["anteckningsblock"] == [saved.json()]
-    link = f"/api/filer/{info['id']}"
-    response = await api.get(link)
-    assert response.content == b"Rapport"
-    assert response.headers["content-disposition"].startswith("attachment")
-    assert (await api.delete(link)).status_code == 204
-    assert (await api.get(link)).status_code == 404
-    assert list(tmp_path.iterdir()) == []
-    (block,) = (await dialog(api))["anteckningsblock"]
-    assert block["filer"] == [] and block["text"] == "Granska rapporten"
+    response = await api.put(path, json={"text": "Följ upp målet"})
+    assert response.status_code == 200
+    block = response.json()
+    assert set(block) == {"id", "kpi_area_id", "text", "uppdaterad_at"}
+    assert (await dialog(api))["anteckningsblock"] == [block]
 
 
-async def test_avvisad_fil_lamnar_varken_fil_eller_block(api, tmp_path, monkeypatch):
-    path = await block_url(api)
-    monkeypatch.setattr(filer, "MAX_FIL_BYTES", 4)
-
-    async def chunks():
-        yield b"123"
-        yield b"45"
-
-    for name, body, status in [
-        ("fil.exe", b"x", 422),
-        ("tom.csv", b"", 422),
-        ("stor.pdf", b"12345", 413),
-        ("strom.txt", chunks(), 413),
-    ]:
-        response = await api.post(f"{path}/filer?filnamn={name}", content=body, headers=BINAR)
-        assert response.status_code == status
-    missing = "/api/organisations/0/kort/0/anteckningsblock/filer?filnamn=test.txt"
-    assert (await api.post(missing, content=b"x", headers=BINAR)).status_code == 404
-    assert list(tmp_path.iterdir()) == []
+async def test_okant_kort_eller_verksamhet_skapar_inga_anteckningar(api):
+    data = await dialog(api)
+    org = data["organisation"]["id"]
+    area = data["areas"][0]["area"]["id"]
+    for org_id, area_id in [(0, area), (org, 0)]:
+        path = f"/api/organisations/{org_id}/kort/{area_id}/anteckningsblock"
+        assert (await api.put(path, json={"text": "Utkast"})).status_code == 404
     assert (await dialog(api))["anteckningsblock"] == []
-
-
-async def test_utan_volym_fungerar_text_men_inte_uppladdning(api, monkeypatch):
-    monkeypatch.setenv("FILER_DIR", "")
-    assert (await dialog(api))["filregler"] is None
-    path = await block_url(api)
-    assert (await api.put(path, json={"text": "Sparas"})).status_code == 200
-    upload = await api.post(f"{path}/filer?filnamn=test.txt", content=b"x", headers=BINAR)
-    assert upload.status_code == 503

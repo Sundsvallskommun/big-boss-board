@@ -134,22 +134,18 @@ Bakgrund/roadmap för dialog-only-nyckeltalen finns i [`BYGGPLAN.md`](BYGGPLAN.m
 ## Anteckningar i dialogen
 
 `anteckningsblock` har en unik rad per verksamhet och nyckeltalsområde.
-Alla som har åtkomst till dialogen delar text och filer, även över flera
+Alla som har åtkomst till dialogen delar anteckningarna, även över flera
 dialogtillfällen. Endast öppen information får förekomma. Aktiviteter och
 manuell status behåller sina egna flöden per dialog.
 
-- `GET /api/dialogues/{id}` hämtar verksamhetens block och filmetadata tillsammans
-  med korten. `filregler` innehåller tillåtna filändelser och storleksgräns från
-  `services/filer.py`. Värdet är null om skrivbar fillagring saknas.
+- `GET /api/dialogues/{id}` hämtar verksamhetens anteckningar tillsammans med korten.
 - `PUT /api/organisations/{organisation_id}/kort/{area_id}/anteckningsblock`
   sparar hela texten, högst 200 000 tecken. Den som sparar senast skriver över
   tidigare text. Det finns ingen versionshistorik. `AnteckningsblockDock`
   behåller utkast vid kortbyte och skickar en sparning åt gången per kort i fliken.
-- `POST` till samma adress med `/filer?filnamn=…` tar filen som
-  `application/octet-stream` och skapar vid behov blocket. Backend strömmar
-  högst 20 000 000 byte per fil till volymen. `anteckning_fil` lagrar metadata
-  och ett slumpat lagringsnamn. `GET` och `DELETE /api/filer/{id}` hämtar
-  respektive tar bort en bilaga. [Drift och återställning](DEPLOY.md#införa-anteckningar-och-bilagor).
+
+Anteckningarna lagras i PostgreSQL och ingår i den ordinarie databasbackupen.
+Se [drift och återställning](DEPLOY.md#införa-anteckningar).
 
 Den kompakta kortraden och de stora korten använder samma statusberäkning.
 Sjukfrånvarodiagrammet visar de senaste tolv kalendermånaderna räknat från
@@ -347,7 +343,6 @@ aldrig i repo.
 | --- | --- | --- |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | db | Postgres-uppgifter. |
 | `DATABASE_URL` | backend | `postgresql+asyncpg://…@db:5432/…` (måste matcha ovan). |
-| `FILER_DIR` | backend | Absolut sökväg till beständig volym för bilagor. Utan den fungerar textanteckningar. |
 | `IMPORT_TOKEN` | backend (+ frontend endast i access_code) | Maskinnyckel för `/api/import/*` och `/api/admin/*`. Tom = tokenvägen avstängd; inloggad admin-session (saml) fungerar ändå. |
 | `BACKEND_INTERNAL_URL` | frontend | Intern backend-URL för SSR/rewrites (default `http://backend:8000`). |
 | `ACCESS_CODE` | frontend + backend | Åtkomstkod. Tom kod kräver `ALLOW_OPEN_ACCESS=true`, annars fail-closed. |

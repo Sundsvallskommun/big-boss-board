@@ -390,7 +390,6 @@ export function Dashboard({
             areaId={area.id}
             kortNamn={area.namn}
             block={dialogue.anteckningsblock?.find((b) => b.kpi_area_id === area.id)}
-            filregler={dialogue.filregler}
           />
         ))}
       </main>

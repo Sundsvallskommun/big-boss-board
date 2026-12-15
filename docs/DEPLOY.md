@@ -76,23 +76,17 @@ eller känsliga uppgifter — gäller även testdata. Råfiler och HME-aggregat 
 aldrig. Import sker uttryckligen via API eller CLI (se steg 5).
 
 
-## Införa anteckningar och bilagor
+## Införa anteckningar
 
-1. Säkerhetskopiera databasen. Backend kör Alembic från `d7e2f3a4b857` till
-   `e8f3a4b5c968` vid start. De nya tabellerna är tomma. Kör ingen seed i befintlig miljö.
+1. Kontrollera att det finns en aktuell databasbackup. Vid start kör backend
+   Alembic från `d7e2f3a4b857` till `e8f3a4b5c968` och skapar tabellen
+   `anteckningsblock` i PostgreSQL. Kör ingen seed i befintlig miljö.
 2. Driftsätt backend före frontend. Anteckningarna är delade med alla som kommer
-   åt dialogen. Samma regel om öppen information gäller text, filnamn och innehåll.
-3. Compose monterar `filer-data` i `/data/filer`. För OpenShift behöver manifestrepot
-   montera en beständig volym som samtliga backendpodar kan läsa och skriva till.
-   Sätt `FILER_DIR` till den absoluta monteringssökvägen först när volymen finns.
-   Utan inställningen går det att spara text och filanrop svarar med HTTP 503.
-   Appen kontrollerar skrivbarhet. Drift behöver verifiera att volymen överlever podbyte.
-4. Tillåt filer upp till 20 000 000 byte genom ingressen. Prova att spara text på två
-   kort, öppna dialogen på nytt och kontrollera att texterna hålls isär. Prova
-   uppladdning, nedladdning efter podbyte och borttagning med en publik testfil.
-5. Säkerhetskopiera och återställ volymen och databasen tillsammans. Metadata i
-   PostgreSQL behövs för att hitta filerna. Vid kodåtergång behåll volymen och de
-   nya tabellerna. Nedgradering av migreringen avbryts om det finns sparade block.
+   åt dialogen. Samma regel om öppen information gäller som för aktiviteter.
+3. Spara text på två kort och öppna dialogen på nytt. Kontrollera att varje kort
+   visar rätt text och att anteckningarna inte visas för en annan verksamhet.
+4. Vid återgång fungerar den tidigare appversionen med tabellen kvar.
+   Nedgradering av migreringen avbryts om det finns sparade block.
 
 ## Införa nyckeltalsuppdateringen
 

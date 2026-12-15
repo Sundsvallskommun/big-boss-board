@@ -10,7 +10,7 @@ test('municipal SAML and access-code gates keep their existing behavior under Ne
   const originalFetch = globalThis.fetch;
   try {
     process.env.AUTH_MODE = 'saml';
-    for (const route of ['/api/dialogues', '/api/organisations/1/kort/2/anteckningsblock', '/api/filer/7']) {
+    for (const route of ['/api/dialogues', '/api/organisations/1/kort/2/anteckningsblock']) {
       assert.equal((await middleware(new NextRequest('http://test' + route))).status, 401);
     }
     for (const route of ['/api/auth/saml/callback', '/api/import/hme', '/api/health', '/api/ready']) {
@@ -29,8 +29,7 @@ test('municipal SAML and access-code gates keep their existing behavior under Ne
     delete process.env.ACCESS_CODE;
     delete process.env.ADMIN_ACCESSCODE;
     delete process.env.ALLOW_OPEN_ACCESS;
-    assert.equal((await middleware(new NextRequest('http://test/api/dialogues'))).status, 503);
-    for (const route of ['/api/organisations/1/kort/2/anteckningsblock/filer', '/api/filer/7']) {
+    for (const route of ['/api/dialogues', '/api/organisations/1/kort/2/anteckningsblock']) {
       assert.equal((await middleware(new NextRequest('http://test' + route))).status, 503);
     }
     process.env.AUTH_MODE = 'invalid';

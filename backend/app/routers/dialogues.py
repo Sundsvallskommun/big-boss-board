@@ -18,8 +18,7 @@ from app.models import (
     Question,
     SupportFunction,
 )
-from app.schemas import DialogueArea, DialogueDetail, DialogueSummary, Filregler, KpiAreaOut, QuestionOut
-from app.services import filer
+from app.schemas import DialogueArea, DialogueDetail, DialogueSummary, KpiAreaOut, QuestionOut
 from app.services.sjukfranvaro_import import sjuk_kontroll
 
 router = APIRouter(prefix="/api/dialogues", tags=["dialogues"])
@@ -149,7 +148,4 @@ async def get_dialogue(
         ansvarig_chef=dialogue.ansvarig_chef,
         areas=areas,
         anteckningsblock=anteckningsblock,
-        filregler=Filregler(
-            max_bytes=filer.MAX_FIL_BYTES, filandelser=list(filer.TILLATNA_TYPER)
-        ) if filer.lagring_aktiv() else None,
     )

@@ -38,7 +38,6 @@ TEST_ENV = {
     "SAML_ALLOWED_GROUPS": "grupp_tillaten,grupp_admin",
     "SAML_ADMIN_GROUPS": "grupp_admin",
     "DATABASE_URL": "postgresql+asyncpg://test:test@localhost:65500/test",
-    "FILER_DIR": "",
     "IMPORT_TOKEN": "",
     "ACCESS_CODE": "",
 }

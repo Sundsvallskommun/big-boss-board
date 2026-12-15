@@ -239,11 +239,7 @@ class Activity(Base):
 
 
 class Anteckningsblock(Base):
-    """Delade anteckningar: ett enda löpande dokument per verksamhet och kort,
-    som skrivs och redigeras över tid. Filerna listas under texten. Knyts till verksamheten
-    och inte till dialogen, så anteckningarna följer med mellan dialogtillfällena.
-
-    Skapas först när något sparas (text eller fil). Senaste sparningen gäller."""
+    """Ett delat textblock per verksamhet och kort som följer med mellan dialoger."""
 
     __tablename__ = "anteckningsblock"
     __table_args__ = (
@@ -258,29 +254,6 @@ class Anteckningsblock(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     uppdaterad_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    filer: Mapped[list[AnteckningFil]] = relationship(
-        lazy="selectin", order_by="AnteckningFil.id", cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
-
-
-class AnteckningFil(Base):
-    """Fil bifogad till ett anteckningsblock. Innehållet ligger på disk (`services/filer.py`) under ett slumpat
-    `lagringsnamn`; originalnamnet finns bara här."""
-
-    __tablename__ = "anteckning_fil"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    anteckningsblock_id: Mapped[int] = mapped_column(
-        ForeignKey("anteckningsblock.id", ondelete="CASCADE"), index=True
-    )
-    filnamn: Mapped[str] = mapped_column(String(255))
-    content_type: Mapped[str] = mapped_column(String(160))
-    storlek: Mapped[int] = mapped_column(Integer)
-    lagringsnamn: Mapped[str] = mapped_column(String(64), unique=True)
-    skapad_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
 
 
 class AreaStatus(Base):

@@ -1,4 +1,4 @@
-"""Ett löpande anteckningsblock per verksamhet och kort, med bilagor."""
+"""Ett löpande anteckningsblock per verksamhet och kort."""
 
 from alembic import op
 import sqlalchemy as sa
@@ -32,31 +32,10 @@ def upgrade() -> None:
         sa.Column("uppdaterad_at", sa.DateTime(timezone=True)),
         sa.UniqueConstraint("organisation_id", "kpi_area_id", name="uq_anteckningsblock_kort"),
     )
-    op.create_table(
-        "anteckning_fil",
-        sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "anteckningsblock_id",
-            sa.Integer(),
-            sa.ForeignKey("anteckningsblock.id", ondelete="CASCADE"),
-            nullable=False,
-        ),
-        sa.Column("filnamn", sa.String(255), nullable=False),
-        sa.Column("content_type", sa.String(160), nullable=False),
-        sa.Column("storlek", sa.Integer(), nullable=False),
-        sa.Column("lagringsnamn", sa.String(64), unique=True, nullable=False),
-        sa.Column(
-            "skapad_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-        ),
-    )
-    op.create_index(
-        "ix_anteckning_fil_anteckningsblock_id", "anteckning_fil", ["anteckningsblock_id"]
-    )
 
 
 def downgrade() -> None:
     # Äldre appversioner fungerar med tabellerna kvar. Radera aldrig sparade anteckningar.
     if op.get_bind().scalar(sa.text("SELECT EXISTS (SELECT 1 FROM anteckningsblock)")):
-        raise RuntimeError("Exportera anteckningar och bilagor före borttagning.")
-    op.drop_table("anteckning_fil")
+        raise RuntimeError("Exportera anteckningarna före borttagning.")
     op.drop_table("anteckningsblock")

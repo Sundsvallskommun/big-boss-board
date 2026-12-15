@@ -57,9 +57,6 @@ services:
       API_BASE_URL: ${API_BASE_URL:-https://api-test.sundsvall.se}
       CLIENT_KEY: ${CLIENT_KEY:-}
       CLIENT_SECRET: ${CLIENT_SECRET:-}
-      FILER_DIR: /data/filer
-    volumes:
-      - filer-data:/data/filer
     depends_on:
       db:
         condition: service_healthy
@@ -114,7 +111,6 @@ services:
 
 volumes:
   db-data:
-  filer-data:
 
 networks:
   bbb-internal:
