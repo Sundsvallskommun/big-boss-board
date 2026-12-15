@@ -3,11 +3,8 @@
 import json
 
 import pytest
-from sqlalchemy import delete, event, select, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.ext.compiler import compiles
 
 from app import seed
 from app.db import Base
@@ -28,28 +25,6 @@ from app.schemas import EkonomiImport
 from app.routers.dialogues import get_dialogue
 from app.services.ekonomi_import import csv_to_payload, import_ekonomi
 from tests.test_ekonomi_import import export
-
-
-@compiles(JSONB, "sqlite")
-def sqlite_json(_type, compiler, **kwargs):
-    return "JSON"
-
-
-@pytest.fixture
-async def db():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def enable_foreign_keys(connection, _record):
-        connection.execute("PRAGMA foreign_keys=ON")
-
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-        await connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32))"))
-        await connection.execute(text("INSERT INTO alembic_version VALUES ('a6d1e2f3a746')"))
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        yield session
-    await engine.dispose()
 
 
 async def snapshot(db):

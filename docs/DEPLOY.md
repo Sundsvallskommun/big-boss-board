@@ -76,6 +76,18 @@ eller känsliga uppgifter — gäller även testdata. Råfiler och HME-aggregat 
 aldrig. Import sker uttryckligen via API eller CLI (se steg 5).
 
 
+## Införa anteckningar
+
+1. Kontrollera att det finns en aktuell databasbackup. Vid start kör backend
+   Alembic från `d7e2f3a4b857` till `e8f3a4b5c968` och skapar tabellen
+   `anteckningsblock` i PostgreSQL. Kör ingen seed i befintlig miljö.
+2. Driftsätt backend före frontend. Anteckningarna är delade med alla som kommer
+   åt dialogen. Samma regel om öppen information gäller som för aktiviteter.
+3. Spara text på två kort och öppna dialogen på nytt. Kontrollera att varje kort
+   visar rätt text och att anteckningarna inte visas för en annan verksamhet.
+4. Vid återgång fungerar den tidigare appversionen med tabellen kvar.
+   Nedgradering av migreringen avbryts om det finns sparade block.
+
 ## Införa nyckeltalsuppdateringen
 
 Gäller både kommunens OpenShift-flöde och Compose, utan byte av SAML, sessioner eller

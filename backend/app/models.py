@@ -238,6 +238,24 @@ class Activity(Base):
     kpi_area: Mapped[KpiArea] = relationship()
 
 
+class Anteckningsblock(Base):
+    """Ett delat textblock per verksamhet och kort som följer med mellan dialoger."""
+
+    __tablename__ = "anteckningsblock"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "kpi_area_id", name="uq_anteckningsblock_kort"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organisation_id: Mapped[int] = mapped_column(ForeignKey("organisation.id", ondelete="CASCADE"))
+    kpi_area_id: Mapped[int] = mapped_column(ForeignKey("kpi_area.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(Text, default="", server_default="")
+    skapad_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    uppdaterad_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AreaStatus(Base):
     """Manuellt satt status för ett nyckeltal utan mätdata (BYGGPLAN §16), per dialog
     (dvs per förvaltning) och område. Chefen sätter grön/gul/röd + valfri kommentar.

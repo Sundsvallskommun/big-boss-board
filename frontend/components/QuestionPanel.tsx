@@ -6,6 +6,7 @@ import type { AreaStatus, DialogueArea, Status } from "@/lib/api";
 import { areaIcon } from "./icons";
 import { STATUS, type StatusDimension, kortStatus, senastePerDimension } from "./status";
 import { Button, FormControl, FormLabel, Textarea } from "@/components/ui";
+import { NastaOmradeKnapp, type NastaOmrade } from "./NastaOmrade";
 
 type Feedback = { kind: "ok" | "err"; msg: string } | null;
 
@@ -59,7 +60,7 @@ function StatusSektion({
       {/* Arbetsytan ligger vit mot sektionens ljusblå botten, så det syns var man gör
           något. Stegnumren speglar frågelistan ovanför: välj, motivera, spara. */}
       <div
-        className={`rounded-12 border bg-background-content p-20 transition md:p-24 ${
+        className={`rounded-12 border bg-background-content p-16 transition md:p-20 ${
           vald ? vald.border : "border-hairline"
         }`}
       >
@@ -79,7 +80,7 @@ function StatusSektion({
                 key={v}
                 /* Vald status fylls med sin egen färg — det är hela poängen: man ser
                    vilken färg kortet kommer att få innan man sparar. */
-                className={`relative inline-flex cursor-pointer items-center justify-center gap-10 rounded-12 border-2 px-16 py-16 text-large font-semibold transition focus-within:outline-solid focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring ${
+                className={`relative inline-flex cursor-pointer items-center justify-center gap-8 rounded-8 border-2 px-12 py-8 text-base font-semibold transition focus-within:outline-solid focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring ${
                   active
                     ? `${os.solidAA} ${os.onSolid} border-transparent shadow-md`
                     : `${os.soft} ${os.text} border-transparent hover:border-current`
@@ -103,7 +104,7 @@ function StatusSektion({
           })}
         </div>
 
-        <div className="mt-20 flex items-center gap-10">
+        <div className="mt-16 flex items-center gap-10">
           <span className="grid h-24 w-24 shrink-0 place-items-center rounded-full bg-vattjom-background-100 font-header text-[12px] font-bold text-vattjom-text-primary">
             2
           </span>
@@ -133,7 +134,7 @@ function StatusSektion({
             disabled={busy}
             onChange={(e) => setKommentar(e.target.value)}
             maxLength={2000}
-            rows={3}
+            rows={2}
             placeholder="Kort motivering till statusen…"
           />
         </FormControl>
@@ -151,7 +152,7 @@ function StatusSektion({
           </p>
         )}
 
-        <div className="mt-20 flex flex-wrap items-center gap-x-16 gap-y-10 border-t border-hairline pt-16">
+        <div className="mt-16 flex flex-wrap items-center gap-x-16 gap-y-10 border-t border-hairline pt-12">
           <Button variant="primary" loading={busy} onClick={spara}>
             Spara status
           </Button>
@@ -170,7 +171,7 @@ function StatusSektion({
       </div>
 
       {historik.length > 0 && (
-        <div className="mt-24">
+        <div className="mt-16">
           <h4 className="eyebrow mb-12 flex items-center gap-8">
             <History size={14} aria-hidden="true" />
             Historik
@@ -229,6 +230,7 @@ export function QuestionPanel({
   item,
   index,
   total,
+  nasta,
   historik,
   dimensions,
   onSaveStatus,
@@ -236,6 +238,8 @@ export function QuestionPanel({
   item: DialogueArea;
   index: number;
   total: number;
+  /** Knappen "Nästa område"; saknas när det bara finns ett område. */
+  nasta: NastaOmrade | null;
   historik: AreaStatus[];
   dimensions: StatusDimension[] | null;
   onSaveStatus: (status: Status, kommentar: string, dimension: string | null) => Promise<void>;
@@ -253,35 +257,34 @@ export function QuestionPanel({
     <section className="reveal divide-y divide-hairline overflow-hidden rounded-12 border border-hairline bg-background-content">
       {/* Panelhuvud — tonas av effektiv (värsta) status om satt, annars neutral vattjom-ton. */}
       <div className={st ? `bg-linear-to-b to-background-content ${st.gradient}` : "bg-vattjom-background-100"}>
-        <div className="flex flex-wrap items-start justify-between gap-16 p-24 md:p-28">
-          <div className="flex items-start gap-14">
-            <span className="grid h-48 w-48 shrink-0 place-items-center rounded-12 border border-hairline bg-background-content text-vattjom-text-primary">
-              <AreaIcon size={24} strokeWidth={2} aria-hidden="true" />
+        <div className="flex flex-wrap items-start justify-between gap-16 p-16 md:p-20">
+          <div className="flex min-w-0 items-start gap-14">
+            <span className="grid h-40 w-40 shrink-0 place-items-center rounded-8 border border-hairline bg-background-content text-vattjom-text-primary">
+              <AreaIcon size={20} strokeWidth={2} aria-hidden="true" />
             </span>
             <div>
               <div className="eyebrow-sm mb-4">
                 Område {index + 1} av {total}
               </div>
-              <h2 className="font-header text-h4 font-bold leading-tight tracking-tight">
+              <h2 className="wrap-anywhere hyphens-auto font-header text-h4 font-bold leading-tight tracking-tight">
                 {area.namn}
               </h2>
-              <p className="mt-4 max-w-[576px] text-small leading-relaxed text-dark-secondary">
-                Det här området har inget mätvärde — det följs upp genom dialog och en manuellt
-                satt status.
-              </p>
             </div>
           </div>
-          {st && (
-            <span className={`eyebrow-sm flex shrink-0 items-center gap-6 ${st.text}`}>
-              <span className={`inline-block h-8 w-8 rounded-full ${st.solid}`} aria-hidden="true" />
-              {st.legend}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-12">
+            {st && (
+              <span className={`eyebrow-sm flex shrink-0 items-center gap-6 ${st.text}`}>
+                <span className={`inline-block h-8 w-8 rounded-full ${st.solid}`} aria-hidden="true" />
+                {st.legend}
+              </span>
+            )}
+            {nasta && <NastaOmradeKnapp {...nasta} />}
+          </div>
         </div>
       </div>
 
       {/* Frågeställningar */}
-      <div className="p-24 md:p-28">
+      <div className="p-16 md:p-20">
         <h3 className="eyebrow mb-16 flex items-center gap-8">
           <MessagesSquare size={14} aria-hidden="true" />
           Frågor att ha dialog kring
@@ -294,17 +297,17 @@ export function QuestionPanel({
              Färgen finns kvar men bara i siffrorna. */
           <ol className="flex flex-col">
             {fragor.map((q, i) => (
-              <li key={q.id} className="flex gap-16">
+              <li key={q.id} className="flex gap-12">
                 <div className="flex shrink-0 flex-col items-center">
-                  <span className="grid h-32 w-32 place-items-center rounded-full bg-vattjom-surface-primary font-header text-small font-bold text-white">
+                  <span className="grid h-24 w-24 place-items-center rounded-full bg-vattjom-surface-primary font-header text-[12px] font-bold text-white">
                     {i + 1}
                   </span>
                   {i < fragor.length - 1 && (
-                    <span className="my-8 w-2 flex-1 rounded-full bg-hairline" aria-hidden="true" />
+                    <span className="my-4 w-2 flex-1 rounded-full bg-hairline" aria-hidden="true" />
                   )}
                 </div>
 
-                <div className={`min-w-0 flex-1 pt-4 ${i < fragor.length - 1 ? "pb-24" : ""}`}>
+                <div className={`min-w-0 flex-1 pt-2 ${i < fragor.length - 1 ? "pb-14" : ""}`}>
                   {/* Rubriken säger vad frågan handlar om och står över den, medan
                       "Bygger på" står under — två olika sorters stöd, olika tyngd. */}
                   {q.rubrik && (
@@ -337,7 +340,7 @@ export function QuestionPanel({
       {/* Manuell status — en sektion, eller flikar per dimension (Verksamhet).
           Ljusblå botten skiljer bedömningen från frågorna ovanför: det är två olika
           moment, att prata och att sätta betyg. */}
-      <div className="bg-vattjom-background-50 p-24 md:p-28">
+      <div className="bg-vattjom-background-50 p-16 md:p-20">
         <h3 className="eyebrow mb-4 flex items-center gap-8">
           <SlidersHorizontal size={14} aria-hidden="true" />
           Sätt status för området
@@ -349,7 +352,7 @@ export function QuestionPanel({
 
         {dimensions ? (
           <>
-            <div role="tablist" aria-label="Statusdimensioner" className="mb-20 flex flex-wrap gap-4 border-b border-divider">
+            <div role="tablist" aria-label="Statusdimensioner" className="mb-16 flex flex-wrap gap-4 border-b border-divider">
               {dimensions.map((d, i) => {
                 const ds = senastePerDimension(historik, d.key);
                 const dcol = ds ? STATUS[ds.status] : null;
