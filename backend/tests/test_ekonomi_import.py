@@ -3,7 +3,7 @@ import pytest
 
 from app.schemas import EkonomiEnhet, ExportFil
 from app.services.ekonomi_import import (
-    NETTOKOSTNAD, _measurement_fields, csv_to_payload, valj_ekonomifiler,
+    NETTOKOSTNAD, EkonomiUrval, _measurement_fields, csv_to_payload,
 )
 
 
@@ -34,7 +34,9 @@ def test_official_window_beats_later_manual_export_and_filename_prefix():
         ExportFil(namn="RR_2026-05-20.csv", text=export(value=-120)),
         ExportFil(namn="RR_2026-06-09.csv", text=export(value=-609)),
     ]
-    assert valj_ekonomifiler(files) == [files[1].text]
+    urval = EkonomiUrval()
+    urval.lagg_till(files)
+    assert urval.sammanstall().enheter[0].serie[0].utfall == -109
 
 
 def test_single_period_preserves_history_and_replaces_duplicate():

@@ -30,7 +30,7 @@ from tests.test_ekonomi_import import export
 async def snapshot(db):
     """Jämför lagrade fält i samtliga tabeller, inklusive JSON och historik."""
     return {
-        table.name: (await db.execute(select(table).order_by(table.c.id))).all()
+        table.name: (await db.execute(select(table).order_by(*table.primary_key.columns))).all()
         for table in Base.metadata.sorted_tables
     }
 

@@ -191,6 +191,20 @@ originalfilnamnen bevaras. Ekonomi-CSV måste innehålla nettokostnadsmåttet f�
 ska behandlas som ekonomidata. Drift, gränser och aktivering finns i
 [DEPLOY.md](DEPLOY.md#schemalagd-rapportimport-från-smb).
 
+SMB-jobbet läser positionen med `GET /api/import/smb/{typ}` och skickar
+sorterade omgångar med `POST` till samma adress (`ekonomi` eller `sjukfranvaro`).
+Båda använder importens ordinarie behörighetskontroll. `app/smb_contract.py`
+delar filnamnsmönster och svarskontrakt mellan jobb och API. En rad per typ i
+`smb_import` håller revision, antal, sista namn, fingeravtryck av filmetadata,
+slutmarkering och normaliserat urval. Jobbet får bara positionen och räknare.
+`services/smb_import.py` låser KPI-raden per omgång och avvisar en föråldrad
+revision med HTTP 409, även vid samtidig förstagångsimport.
+
+`EkonomiUrval` och `SjukUrval` används också av de manuella flerfilsimporterna.
+Endast sista omgången publicerar mätvärden och aktuella varningar tillsammans
+med positionen. Efter avbrott kan jobbet fortsätta från sparat urval. Ändringar
+bland tidigare lästa filer leder till omräkning från början.
+
 - **Ekonomi:** prognos minus helårsbudget för nettokostnad `SK.EK.RR.005`, i mnkr.
   `services/ekonomi.py` äger bedömningen vid både import och läsning. Negativ diff är
   underskott. Noll eller saknad budget/prognos ger ingen bedömning. Filurvalet prioriterar
@@ -396,7 +410,9 @@ Senaste mottagna versionen är aktuell. En rättad R12-fil med samma namn släck
 raderas inte automatiskt ur arkivet. Upprepad hämtning av samma filer är idempotent.
 Detta är ett arkiv för kontrollunderlag, inte versionshistorik för alla R12-mätvärden.
 
-Arkiv och R12-uppdatering skrivs i samma transaktion. Endast förväntade format- och
+Vid manuell flerfilsimport skrivs arkiv och R12 i samma transaktion. SMB-jobbet
+kan spara nya arkivposter som inaktiva mellan omgångarna och aktiverar dem
+tillsammans med R12-uppdateringen. Endast förväntade format- och
 värdefel klassificeras; databas- och programfel ska fortfarande stoppa importen.
 `skapade`, `uppdaterade` och `hoppade_over` avser förvaltningar. `filer_importerade`
 avser filer som skickats till R12-importen, `filer_for_kontroll` filer som bevarats
@@ -412,4 +428,4 @@ Ingen rådata versionshanteras i Git. Varningarna innebär inte ett automatiskt
 beslut om vilken äldre mätmetod som använts.
 
 Den direkta JSON-importen och enfils-CSV-importen behåller kravet på R12. CLI och
-CronJob använder flerfilsimporten och får därför samma toleranta beteende.
+CronJob använder samma regler för klassificering av flera filer.
