@@ -238,6 +238,51 @@ class Activity(Base):
     kpi_area: Mapped[KpiArea] = relationship()
 
 
+class Anteckningsblock(Base):
+    """Delade anteckningar: ett enda löpande dokument per verksamhet och kort,
+    som skrivs och redigeras över tid. Filerna listas under texten. Knyts till verksamheten
+    och inte till dialogen, så anteckningarna följer med mellan dialogtillfällena.
+
+    Skapas först när något sparas (text eller fil). Senaste sparningen gäller."""
+
+    __tablename__ = "anteckningsblock"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "kpi_area_id", name="uq_anteckningsblock_kort"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organisation_id: Mapped[int] = mapped_column(ForeignKey("organisation.id", ondelete="CASCADE"))
+    kpi_area_id: Mapped[int] = mapped_column(ForeignKey("kpi_area.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(Text, default="", server_default="")
+    skapad_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    uppdaterad_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    filer: Mapped[list[AnteckningFil]] = relationship(
+        lazy="selectin", order_by="AnteckningFil.id", cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class AnteckningFil(Base):
+    """Fil bifogad till ett anteckningsblock. Innehållet ligger på disk (`services/filer.py`) under ett slumpat
+    `lagringsnamn`; originalnamnet finns bara här."""
+
+    __tablename__ = "anteckning_fil"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    anteckningsblock_id: Mapped[int] = mapped_column(
+        ForeignKey("anteckningsblock.id", ondelete="CASCADE"), index=True
+    )
+    filnamn: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(160))
+    storlek: Mapped[int] = mapped_column(Integer)
+    lagringsnamn: Mapped[str] = mapped_column(String(64), unique=True)
+    skapad_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class AreaStatus(Base):
     """Manuellt satt status för ett nyckeltal utan mätdata (BYGGPLAN §16), per dialog
     (dvs per förvaltning) och område. Chefen sätter grön/gul/röd + valfri kommentar.

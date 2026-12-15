@@ -51,6 +51,7 @@ RUN chmod +x entrypoint.sh
 # (restricted SCC) — därför grupp 0 + gruppläsrättigheter i stället för egen grupp.
 # Appen skriver inget i /app (SAML-nycklar materialiseras i /tmp).
 RUN useradd --create-home --uid 10001 --gid 0 appuser \
+    && install -d -o appuser -g 0 -m 0770 /data/filer \
     && chgrp -R 0 /app \
     && chmod -R g=u /app
 USER appuser

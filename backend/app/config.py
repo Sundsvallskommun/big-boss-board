@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://bbb:bbb@db:5432/bbb"
+    filer_dir: str = ""  # Kräver en explicit, beständig volym för bilagor.
     access_code: str = ""
     # Hemlig nyckel för dataimport-endpointen (maskin-till-maskin). Tom = endpoint avstängd.
     import_token: str = ""

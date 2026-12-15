@@ -1,4 +1,4 @@
-"""Testmiljö för auth-modulen.
+"""Gemensam testmiljö och isolerad testdatabas.
 
 Env sätts på modulnivå (innan app-import) så Settings aldrig läser repo-rotens .env
 eller riktiga miljövärden. DATABASE_URL pekar mot en port som inget lyssnar på —
@@ -11,6 +11,10 @@ import asyncio
 import os
 
 import pytest
+from sqlalchemy import event, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 
 TEST_ENV = {
     "AUTH_MODE": "saml",
@@ -34,6 +38,7 @@ TEST_ENV = {
     "SAML_ALLOWED_GROUPS": "grupp_tillaten,grupp_admin",
     "SAML_ADMIN_GROUPS": "grupp_admin",
     "DATABASE_URL": "postgresql+asyncpg://test:test@localhost:65500/test",
+    "FILER_DIR": "",
     "IMPORT_TOKEN": "",
     "ACCESS_CODE": "",
 }
@@ -71,3 +76,28 @@ def seed_session(client, data: dict) -> None:
         sessions.SESSION_COOKIE,
         sessions.encode_cookie(sid, TEST_ENV["SECRET_KEY"]),
     )
+
+
+@compiles(JSONB, "sqlite")
+def sqlite_json(_type, compiler, **kwargs):
+    return "JSON"
+
+
+@pytest.fixture
+async def db():
+    from app.db import Base
+    from app import models  # noqa: F401
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def enable_foreign_keys(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+        await connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32))"))
+        await connection.execute(text("INSERT INTO alembic_version VALUES ('a6d1e2f3a746')"))
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        yield session
+    await engine.dispose()
